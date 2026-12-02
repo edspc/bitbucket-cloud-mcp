@@ -10,6 +10,7 @@ import (
 )
 
 type listPullRequestCommentsInput struct {
+	requestPacingInput
 	Repo        string `json:"repo" jsonschema:"repository slug"`
 	PullRequest int    `json:"pull_request" jsonschema:"positive pull request ID, such as 42"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"comments per page; 10 when omitted, at most 50; reduce if the response exceeds 40 KiB"`

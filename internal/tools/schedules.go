@@ -39,6 +39,7 @@ type scheduleResult struct {
 }
 
 type listSchedulesInput struct {
+	requestPacingInput
 	Repo  string `json:"repo" jsonschema:"repository slug"`
 	Page  int    `json:"page,omitempty" jsonschema:"page from 1; pass next_page with the same repo and limit for more"`
 	Limit int    `json:"limit,omitempty" jsonschema:"schedules per page; 10 when omitted, at most 50"`
@@ -75,6 +76,7 @@ func (t *tools) listSchedules(ctx context.Context, _ *mcp.CallToolRequest, in li
 }
 
 type addScheduleInput struct {
+	requestPacingInput
 	Repo     string `json:"repo" jsonschema:"repository slug"`
 	Branch   string `json:"branch" jsonschema:"branch to build; Bitbucket schedules run on branches only"`
 	Pipeline string `json:"pipeline" jsonschema:"pipeline definition of bitbucket-pipelines.yml to run: 'custom: <name>' for a custom pipeline, 'branches: <pattern>' for a branch pipeline with the pattern as written in the file (such as 'main' or 'release/*'), or 'default'"`
@@ -179,6 +181,7 @@ func (t *tools) addSchedule(ctx context.Context, req *mcp.CallToolRequest, in ad
 }
 
 type deleteScheduleInput struct {
+	requestPacingInput
 	Repo     string `json:"repo" jsonschema:"repository slug"`
 	Schedule string `json:"schedule" jsonschema:"UUID of the schedule, as list_schedules returns it"`
 }

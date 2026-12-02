@@ -19,6 +19,7 @@ type linkByTokenResult struct {
 }
 
 type linkByTokenInput struct {
+	requestPacingInput
 	SourceRepo   string   `json:"source_repo" jsonschema:"slug of the repository the access token is created in"`
 	TargetRepo   string   `json:"target_repo" jsonschema:"slug of the repository whose pipelines get the token"`
 	VariableName string   `json:"variable_name" jsonschema:"name of the secured pipeline variable in target_repo"`

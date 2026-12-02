@@ -12,6 +12,7 @@ import (
 )
 
 type listPullRequestsInput struct {
+	requestPacingInput
 	Repo              string `json:"repo" jsonschema:"repository slug"`
 	State             string `json:"state,omitempty" jsonschema:"OPEN when omitted, MERGED, DECLINED, SUPERSEDED, or ALL for every state"`
 	SourceBranch      string `json:"source_branch,omitempty" jsonschema:"only pull requests from this branch"`

@@ -116,7 +116,7 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 	}, guarded(t, t.searchRepositories))
 	registerTool(t, s, &mcp.Tool{
 		Name: "get_repository", Title: "Read repository settings", Annotations: readOnly,
-		Description: "Read repository settings, or list and get webhooks using the webhook parameter.",
+		Description: "Read repository settings, or list and get webhooks using the webhook parameter. The webhook URL hides query parameters by default. Check url_redacted and url_notice before using the displayed URL.",
 	}, guarded(t, t.getRepository))
 	registerTool(t, s, &mcp.Tool{
 		Name: "get_branch_restrictions", Title: "Read Git branch restrictions", Annotations: readOnly,
@@ -124,7 +124,7 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 	}, guarded(t, t.getBranchRestrictions))
 	registerTool(t, s, &mcp.Tool{
 		Name: "manage_repository", Title: "Update repository settings",
-		Description: "Read or update repository settings, Git branch restrictions and webhooks. Use repo or repos and optionally an ordered actions list applied to each repository. Batches support up to 100 repository/action combinations and stop at the first failure with per-action results. A batch of writes asks for one approval by default. Changing the slug also changes the repository name.",
+		Description: "Read or update repository settings, Git branch restrictions and webhooks. Use repo or repos and optionally an ordered actions list applied to each repository. Batches support up to 100 repository/action combinations and stop at the first failure with per-action results. Webhook creation asks for a signing secret before Bitbucket checks unless set_secret is false. A request that also edits existing settings needs a second approval. The webhook result marks truncated URLs with url_redacted and url_notice. Omit settings.url when renaming or editing other fields to preserve the saved destination. Clients that supply an MCP progress token receive a notification after each webhook creation. Changing the slug also changes the repository name.",
 		Annotations: write,
 	}, guarded(t, t.manageRepository))
 	registerTool(t, s, &mcp.Tool{

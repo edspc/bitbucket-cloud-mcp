@@ -29,6 +29,7 @@ const (
 )
 
 type getPullRequestInput struct {
+	requestPacingInput
 	Repo        string   `json:"repo" jsonschema:"repository slug"`
 	PullRequest int      `json:"pull_request" jsonschema:"ID of the pull request, such as 42"`
 	Paths       []string `json:"paths,omitempty" jsonschema:"files to show the diff of, by their path in files; without paths the result describes the pull request and lists its files instead"`

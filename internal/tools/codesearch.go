@@ -9,6 +9,7 @@ import (
 )
 
 type searchCodeInput struct {
+	requestPacingInput
 	Query      string `json:"query" jsonschema:"non-blank lexical search term, at most 1024 characters"`
 	Repo       string `json:"repo,omitempty" jsonschema:"optional exact repository slug; omitted searches all repositories allowed by Bitbucket and server policy"`
 	Language   string `json:"language,omitempty" jsonschema:"language name, for example go or python"`

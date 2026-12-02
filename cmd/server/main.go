@@ -24,20 +24,21 @@ func main() {
 		}
 		return
 	}
-	if handled, err := commandLine(os.Args[1:], os.Stdout); handled {
+	options, handled, err := commandLine(os.Args[1:], os.Stdout)
+	if handled {
 		if err != nil {
 			log.Error("invalid command line", "error", err)
 			os.Exit(1)
 		}
 		return
 	}
-	if err := run(context.Background(), log, len(os.Args) == 2 && os.Args[1] == "--read-only"); err != nil {
+	if err := run(context.Background(), log, options); err != nil {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, log *slog.Logger, readOnly bool) error {
+func run(ctx context.Context, log *slog.Logger, options serverOptions) error {
 	lookup, err := configurationLookup()
 	if err != nil {
 		return err
@@ -47,11 +48,16 @@ func run(ctx context.Context, log *slog.Logger, readOnly bool) error {
 		return err
 	}
 	bb := bitbucket.New(&http.Client{Timeout: 30 * time.Second}, cfg)
-	policy, err := policyFromLookup(lookup)
+	policy, err := policyFromLookup(func(name string) (string, bool) {
+		if name == webhookRedactionEnv && options.webhookURLRedaction != "" {
+			return options.webhookURLRedaction, true
+		}
+		return lookup(name)
+	})
 	if err != nil {
 		return err
 	}
-	policy.ReadOnly = policy.ReadOnly || readOnly
+	policy.ReadOnly = policy.ReadOnly || options.readOnly
 	s := tools.NewServer(ctx, &mcp.Implementation{Name: "bitbucket-cloud-mcp", Version: version}, bb, log, policy)
 	log.Info("serving MCP over stdio", "workspace", cfg.Workspace)
 	return s.Run(ctx, &mcp.StdioTransport{})

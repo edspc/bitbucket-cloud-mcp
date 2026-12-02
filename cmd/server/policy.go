@@ -10,12 +10,20 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/tools"
 )
 
+const webhookRedactionEnv = "BITBUCKET_WEBHOOK_URL_REDACTION"
+
 func policyFromEnv() (tools.Policy, error) {
 	return policyFromLookup(os.LookupEnv)
 }
 
 func policyFromLookup(lookup func(string) (string, bool)) (tools.Policy, error) {
 	var policy tools.Policy
+	if mode, set := lookup(webhookRedactionEnv); set {
+		if !tools.ValidWebhookRedaction(mode) {
+			return policy, fmt.Errorf("%s must be query or path+query", webhookRedactionEnv)
+		}
+		policy.WebhookURLRedaction = mode
+	}
 	for _, field := range []struct {
 		name  string
 		value *bool

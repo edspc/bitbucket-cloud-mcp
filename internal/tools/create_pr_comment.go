@@ -13,6 +13,7 @@ import (
 )
 
 type createPullRequestCommentInput struct {
+	requestPacingInput
 	Repo        string `json:"repo" jsonschema:"repository slug"`
 	PullRequest int    `json:"pull_request" jsonschema:"positive pull request ID"`
 	Content     string `json:"content" jsonschema:"nonblank raw Markdown, at most 32 KiB; preserved exactly and shown for browser confirmation"`

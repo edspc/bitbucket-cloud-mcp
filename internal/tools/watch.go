@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// A poll costs two requests, and Bitbucket allows a user 1,000 requests an hour to
-	// repository data. At the default interval, at most maxPolling concurrent pipelines
+	// A poll costs two requests against a documented baseline of 1,000 repository-data
+	// requests per hour. At the default interval, at most maxPolling concurrent pipelines
 	// consume about 480 requests an hour, leaving room for other tools. Shorter explicit
 	// intervals consume the allowance faster. Project restrictions can double requests,
 	// unless a repository is allowed by name, so they always double the base interval.

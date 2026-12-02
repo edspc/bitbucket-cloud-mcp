@@ -7,10 +7,25 @@ import (
 
 func clearPolicyEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BITBUCKET_LOCAL_BROWSER", "BITBUCKET_ENABLE_API_PROXY", "BITBUCKET_READ_ONLY", "BITBUCKET_ALLOWED_REPOS", "BITBUCKET_ALLOWED_PROJECTS", "BITBUCKET_ALLOWED_REFS", "BITBUCKET_ALLOWED_TOOLS", "BITBUCKET_CONFIRM_TOOLS"} {
+	for _, name := range []string{"BITBUCKET_LOCAL_BROWSER", "BITBUCKET_ENABLE_API_PROXY", "BITBUCKET_READ_ONLY", "BITBUCKET_ALLOWED_REPOS", "BITBUCKET_ALLOWED_PROJECTS", "BITBUCKET_ALLOWED_REFS", "BITBUCKET_ALLOWED_TOOLS", "BITBUCKET_CONFIRM_TOOLS", webhookRedactionEnv} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestWebhookURLRedactionEnv(t *testing.T) {
+	clearPolicyEnv(t)
+	for _, mode := range []string{"query", "path+query", "", "off"} {
+		t.Setenv(webhookRedactionEnv, mode)
+		policy, err := policyFromEnv()
+		if mode == "" || mode == "off" {
+			if err == nil {
+				t.Fatalf("accepted invalid mode %q", mode)
+			}
+		} else if err != nil || policy.WebhookURLRedaction != mode {
+			t.Fatalf("mode %q: %+v, %v", mode, policy, err)
 		}
 	}
 }

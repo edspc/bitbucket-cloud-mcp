@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -23,18 +22,19 @@ const (
 )
 
 type repositoryBatchEntry struct {
-	Repo          string                  `json:"repo"`
-	Action        int                     `json:"action" jsonschema:"one-based index in actions, or 1 for a top-level action"`
-	Status        string                  `json:"status" jsonschema:"completed, failed or skipped"`
-	Result        *repositoryActionResult `json:"result,omitempty"`
-	ResultOmitted bool                    `json:"result_omitted,omitempty"`
-	Error         string                  `json:"error,omitempty"`
+	Repo               string                  `json:"repo"`
+	Action             int                     `json:"action" jsonschema:"one-based index in actions, or 1 for a top-level action"`
+	Status             string                  `json:"status" jsonschema:"completed, failed or skipped"`
+	Result             *repositoryActionResult `json:"result,omitempty"`
+	ResultOmitted      bool                    `json:"result_omitted,omitempty"`
+	Error              string                  `json:"error,omitempty"`
+	CreatedWebhookUUID string                  `json:"created_webhook_uuid,omitempty" jsonschema:"UUID of a created webhook, including when result is omitted"`
 }
 
 type repositoryActionApproval struct {
 	repositoryAction
 	CurrentRule            *bitbucket.BranchRule `json:"current_rule,omitempty"`
-	CurrentWebhook         *bitbucket.Webhook    `json:"current_webhook,omitempty"`
+	CurrentWebhook         *webhookResult        `json:"current_webhook,omitempty"`
 	DestinationProjectUUID string                `json:"destination_project_uuid,omitempty"`
 	SigningSecretField     string                `json:"signing_secret_field,omitempty"`
 }
@@ -126,7 +126,7 @@ func (in manageRepositoryInput) operationInputs() ([]string, []repositoryAction,
 func repositorySecretFields(actions []repositoryAction, batch bool) []secretField {
 	var fields []secretField
 	for i, action := range actions {
-		if action.Webhook == nil || !action.Webhook.SetSecret {
+		if action.Webhook == nil || !action.Webhook.needsSecret() {
 			continue
 		}
 		field := secretField{Name: "secret", Label: "Signing secret"}
@@ -168,7 +168,7 @@ func (t *tools) prepareRepositoryPlan(ctx context.Context, repos []string, actio
 				return repositoryPlan{}, fmt.Errorf("repository %q action %d: %w", repo, i+1, err)
 			}
 			operation.approval.repositoryAction = action
-			if action.Webhook != nil && action.Webhook.SetSecret {
+			if action.Webhook != nil && action.Webhook.needsSecret() {
 				operation.approval.SigningSecretField = fields[secretIndex].Name
 				secretIndex++
 			}
@@ -225,11 +225,61 @@ func (t *tools) manageRepositoryOperations(ctx context.Context, req *mcp.CallToo
 	}
 
 	fields := repositorySecretFields(actions, in.batch())
+	// A browser may percent-encode every byte of a four-byte character.
+	formSizeLimit := int64(len(fields)*(maxWebhookSecretRunes*utf8.UTFMax*3+64) + 64)
+	if page == nil && slices.ContainsFunc(actions, func(action repositoryAction) bool {
+		return action.Webhook != nil && action.Webhook.Action == "create" && action.Webhook.needsSecret()
+	}) {
+		details, err := json.MarshalIndent(in, "", "  ")
+		if err != nil {
+			return nil, out, err
+		}
+		if len(details) > maxRepositoryApprovalBytes {
+			return nil, out, errors.New("repository approval exceeds 512 KiB; split the request")
+		}
+		res, err := t.askSecrets(ctx, req, in, secretPageInfo{
+			Title:     "Enter webhook signing secrets",
+			Need:      "Enter the signing secrets and review the requested repositories and actions.",
+			Outcome:   "The server verifies the repositories after submission. A request that also changes existing settings opens a second review page.",
+			Arguments: string(details), Fields: fields, formSizeLimit: formSizeLimit, repositoryPreflightPending: true,
+		})
+		return res, out, err
+	}
+
 	checkCtx := ctx
+	var values map[string]string
+	var confirmAfterPreflight bool
 	if page != nil {
 		var cancel context.CancelFunc
 		checkCtx, cancel = context.WithDeadline(ctx, page.page.info.Until)
 		defer cancel()
+		if !accepted(req, page) {
+			return nil, out, errors.New("the repository operations were not approved")
+		}
+		values, err = t.waitSecrets(checkCtx, req, page)
+		if err != nil {
+			return nil, out, err
+		}
+		if page.retainedValues != nil {
+			values = page.retainedValues
+		}
+		for _, field := range fields {
+			if n := utf8.RuneCountInString(values[field.Name]); n < 1 || n > maxWebhookSecretRunes {
+				return nil, out, errors.New("webhook signing secret must contain 1 to 128 characters")
+			}
+		}
+		if page.page.info.repositoryPreflightPending {
+			confirmAfterPreflight = slices.ContainsFunc(actions, func(action repositoryAction) bool {
+				switch {
+				case action.Webhook != nil:
+					return action.Webhook.Action == "update" || action.Webhook.Action == "delete"
+				case action.BranchRestriction != nil:
+					return action.BranchRestriction.Action == "update" || action.BranchRestriction.Action == "delete"
+				default:
+					return action.writes()
+				}
+			})
+		}
 	}
 	plan, err := t.prepareRepositoryPlan(checkCtx, repos, actions, fields, in.batch())
 	if err != nil {
@@ -242,11 +292,8 @@ func (t *tools) manageRepositoryOperations(ctx context.Context, req *mcp.CallToo
 	if in.batch() && len(details) > maxRepositoryApprovalBytes {
 		return nil, out, errors.New("repository batch approval exceeds 512 KiB; split the batch")
 	}
-	if page == nil {
-		// A form may percent-encode every byte of a four-byte character. Leave room
-		// for each field name and the approval checkbox in addition to the values.
-		formSizeLimit := int64(len(fields)*(maxWebhookSecretRunes*utf8.UTFMax*3+64) + 64)
-		res, err := t.askSecrets(ctx, req, in, secretPageInfo{
+	if page == nil || confirmAfterPreflight {
+		info := secretPageInfo{
 			Title:         "Confirm repository operations",
 			Need:          "Review the repositories and the actions in their execution order.",
 			Outcome:       "Confirmation authorizes the displayed actions. If an action fails, earlier changes remain applied.",
@@ -254,50 +301,52 @@ func (t *tools) manageRepositoryOperations(ctx context.Context, req *mcp.CallToo
 			Fields:        fields,
 			webhookURLs:   plan.webhookURLs,
 			formSizeLimit: formSizeLimit,
-		})
+		}
+		if confirmAfterPreflight {
+			info.Fields = nil
+			info.Until = page.page.info.Until
+			page.close()
+		}
+		res, err := t.askSecretsRetaining(ctx, req, in, info, values)
+		if err == nil && confirmAfterPreflight && !t.policy.LocalBrowser {
+			// The SDK services only the first input request for older MCP clients.
+			if initialize := req.Session.InitializeParams(); initialize != nil && initialize.ProtocolVersion < multiRoundTripVersion {
+				response, err := req.Session.Elicit(checkCtx, res.InputRequests[secretsInputID].(*mcp.ElicitParams))
+				if err != nil {
+					t.takePending(res.RequestState).close()
+					return nil, out, err
+				}
+				retry := *req
+				params := *req.Params
+				retry.Params = &params
+				params.RequestState = res.RequestState
+				params.InputResponses = mcp.InputResponseMap{secretsInputID: response}
+				return t.manageRepositoryOperations(ctx, &retry, in)
+			}
+		}
 		return res, out, err
 	}
-	if !page.automatic && (page.page.info.Arguments != string(details) || !slices.Equal(page.page.info.webhookURLs, plan.webhookURLs)) {
+	if !page.automatic && !page.page.info.repositoryPreflightPending &&
+		(page.page.info.Arguments != string(details) || !slices.Equal(page.page.info.webhookURLs, plan.webhookURLs)) {
 		if !in.batch() && in.Webhook != nil {
 			return nil, out, errors.New("webhook changed while awaiting approval; call the tool again")
 		}
 		return nil, out, errors.New("repository operations changed while awaiting approval; call the tool again")
-	}
-	if !accepted(req, page) {
-		return nil, out, errors.New("the repository operations were not approved")
-	}
-	values, err := t.waitSecrets(ctx, req, page)
-	if err != nil {
-		return nil, out, err
-	}
-	for _, field := range fields {
-		if n := utf8.RuneCountInString(values[field.Name]); n < 1 || n > maxWebhookSecretRunes {
-			return nil, out, errors.New("webhook signing secret must contain 1 to 128 characters")
-		}
 	}
 	if !in.batch() {
 		if err := approvalLive(page); err != nil {
 			return nil, out, err
 		}
 		result, err := plan.operations[0].apply(ctx, page.page.info.Until, values["secret"])
+		if err == nil && result.Webhook != nil && in.Webhook != nil && in.Webhook.Action == "create" {
+			t.reportWebhookCreated(ctx, req, repos[0], result.Webhook.UUID, 1, 1)
+		}
 		return nil, manageRepositoryResult{repositoryActionResult: result}, err
 	}
-
-	if !page.automatic {
-		// A retry can start before the browser form is submitted. Recheck every target before
-		// the first write, so a changed later repository does not leave an avoidable partial batch.
-		current, err := t.prepareRepositoryPlan(checkCtx, repos, actions, fields, true)
-		if err != nil {
-			return nil, out, err
-		}
-		if !reflect.DeepEqual(plan.targets, current.targets) || !slices.Equal(plan.webhookURLs, current.webhookURLs) {
-			return nil, out, errors.New("repository operations changed while awaiting approval; call the tool again")
-		}
-	}
-	return applyRepositoryBatch(ctx, checkCtx, page.page.info.Until, plan, values)
+	return t.applyRepositoryBatch(ctx, checkCtx, req, page.page.info.Until, plan, values)
 }
 
-func applyRepositoryBatch(ctx, checkCtx context.Context, until time.Time, plan repositoryPlan, values map[string]string) (*mcp.CallToolResult, manageRepositoryResult, error) {
+func (t *tools) applyRepositoryBatch(ctx, checkCtx context.Context, req *mcp.CallToolRequest, until time.Time, plan repositoryPlan, values map[string]string) (*mcp.CallToolResult, manageRepositoryResult, error) {
 	out := manageRepositoryResult{
 		repositoryActionResult: repositoryActionResult{ContentTrust: "untrusted"},
 		Status:                 "completed",
@@ -333,6 +382,12 @@ func applyRepositoryBatch(ctx, checkCtx context.Context, until time.Time, plan r
 			return &mcp.CallToolResult{IsError: true}, out, nil
 		}
 		entry.Status = "completed"
+		if hook := operation.approval.Webhook; hook != nil && hook.Action == "create" && result.Webhook != nil {
+			if bitbucket.ValidRepositoryUUID(result.Webhook.UUID) {
+				entry.CreatedWebhookUUID = result.Webhook.UUID
+			}
+			t.reportWebhookCreated(ctx, req, entry.Repo, entry.CreatedWebhookUUID, i+1, len(plan.operations))
+		}
 	}
 	return nil, out, nil
 }

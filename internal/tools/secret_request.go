@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -25,13 +26,15 @@ const (
 
 // pendingSecrets is a secret page waiting for the call that asked for it to come back.
 type pendingSecrets struct {
-	automatic bool // operator policy allows this call without browser confirmation
-	in        any  // arguments of the call that opened the page
-	page      *secretPage
-	stop      func() // closes the page; safe to call more than once
-	timer     *time.Timer
-	tool      string
-	session   *mcp.ServerSession
+	automatic      bool // operator policy allows this call without browser confirmation
+	in             any  // arguments of the call that opened the page
+	page           *secretPage
+	stop           func() // closes the page; safe to call more than once
+	timer          *time.Timer
+	tool           string
+	session        *mcp.ServerSession
+	retainedValues map[string]string // secrets collected before a repository preflight
+	requestPacer   *bitbucket.RequestPacer
 }
 
 // close closes the page of a call that came back; a first call has none.
@@ -67,13 +70,22 @@ func (t *tools) claimSecrets(req *mcp.CallToolRequest, in any) (*pendingSecrets,
 // the user there. In local-browser mode guarded handles opening and retrying directly;
 // otherwise the SDK/client delivers the request and retries with InputResponses and RequestState.
 func (t *tools) askSecrets(ctx context.Context, req *mcp.CallToolRequest, in any, info secretPageInfo) (*mcp.CallToolResult, error) {
+	return t.askSecretsRetaining(ctx, req, in, info, nil)
+}
+
+func (t *tools) askSecretsRetaining(ctx context.Context, req *mcp.CallToolRequest, in any, info secretPageInfo, values map[string]string) (*mcp.CallToolResult, error) {
 	if caps := req.ClientCapabilities(); !t.policy.LocalBrowser && (caps == nil || caps.Elicitation == nil || caps.Elicitation.URL == nil) {
 		return nil, errors.New("the MCP client does not support URL elicitation (MCP 2025-11-25 or later), " +
 			"which is needed to confirm changes and enter secrets outside the client and model; nothing changed")
 	}
 	info.Tool = req.Params.Name
 	info.Workspace = t.bb.Workspace()
-	info.Until = time.Now().Add(t.secretWait)
+	if info.Until.IsZero() {
+		info.Until = time.Now().Add(t.secretWait)
+	}
+	if !time.Now().Before(info.Until) {
+		return nil, errors.New("the approval expired; nothing changed")
+	}
 	page := newSecretPage(t.pageTemplate, info)
 	// The lock covers the limit check, the listener start and the registration, so neither the
 	// limit nor the timer below can race with another call.
@@ -110,8 +122,9 @@ func (t *tools) askSecrets(ctx context.Context, req *mcp.CallToolRequest, in any
 	}
 	id := rand.Text()
 	// The page closes by itself if the call never comes back.
-	t.pending[id] = &pendingSecrets{in: in, page: page, stop: stop, tool: req.Params.Name, session: req.Session,
-		timer: time.AfterFunc(t.secretWait, func() {
+	t.pending[id] = &pendingSecrets{in: in, page: page, stop: stop, tool: req.Params.Name, session: req.Session, retainedValues: values,
+		requestPacer: bitbucket.RequestPacerFrom(ctx),
+		timer: time.AfterFunc(time.Until(info.Until), func() {
 			if t.takePending(id) != nil {
 				stop()
 			}
@@ -202,7 +215,7 @@ func needsSecrets(in any) bool {
 		return len(in.SecretVariables) > 0
 	case manageRepositoryInput:
 		return slices.ContainsFunc(in.selectedActions(), func(action repositoryAction) bool {
-			return action.Webhook != nil && action.Webhook.SetSecret
+			return action.Webhook != nil && action.Webhook.needsSecret()
 		})
 	}
 	return false

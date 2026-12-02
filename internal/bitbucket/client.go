@@ -54,7 +54,10 @@ type APIError struct {
 	Status  int
 	Message string
 	// RetryAfter is how long a 429 response said to wait; zero when it did not say.
-	RetryAfter time.Duration
+	RetryAfter        time.Duration
+	retrySource       string
+	requestsPerHour   int
+	rateLimitResource string
 }
 
 func (e *APIError) Error() string {
@@ -63,7 +66,7 @@ func (e *APIError) Error() string {
 		msg = http.StatusText(e.Status)
 	}
 	if e.Status == http.StatusTooManyRequests {
-		msg = strings.TrimSuffix(msg, ".") + ". " + rateLimitAdvice(e.RetryAfter)
+		msg = strings.TrimSuffix(msg, ".") + ". " + e.rateLimitAdvice()
 	}
 	return fmt.Sprintf("bitbucket %s %s: %d: %s", e.Method, e.Path, e.Status, msg)
 }
@@ -71,7 +74,8 @@ func (e *APIError) Error() string {
 func newAPIError(method, path string, resp *http.Response) *APIError {
 	apiErr := &APIError{Method: method, Path: path, Status: resp.StatusCode}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		apiErr.RetryAfter = rateLimitWait(resp.Header, time.Now())
+		apiErr.RetryAfter, apiErr.retrySource = rateLimitWait(resp.Header, time.Now())
+		apiErr.requestsPerHour, apiErr.rateLimitResource = reportedRateLimit(resp.Header)
 	}
 	if isWebhookAPIPath(path) {
 		return apiErr // Upstream webhook errors can echo the full target URL.
@@ -159,7 +163,7 @@ func (c *Client) sendUnchecked(ctx context.Context, method, rawURL string, auth 
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		if sensitive {
 			// A transport or proxy error can also reflect headers or a request body.
@@ -228,7 +232,7 @@ func (c *Client) getUnchecked(ctx context.Context, rawURL string, auth func(*htt
 	}
 	auth(req)
 	maps.Copy(req.Header, header)
-	return c.http.Do(req)
+	return c.do(req)
 }
 
 // inAPI reports whether rawURL is in the API, the only place credentials are sent to.

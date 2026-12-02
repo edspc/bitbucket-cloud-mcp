@@ -11,6 +11,7 @@ import (
 )
 
 type manageDeploymentInput struct {
+	requestPacingInput
 	Repo            string   `json:"repo" jsonschema:"repository slug"`
 	Name            string   `json:"name" jsonschema:"deployment environment name"`
 	Create          bool     `json:"create,omitempty" jsonschema:"create a new environment; omit or set to false to find an existing environment"`

@@ -21,6 +21,7 @@ type repositoryAction struct {
 }
 
 type manageRepositoryInput struct {
+	requestPacingInput
 	repositoryAction
 	Repo    string             `json:"repo,omitempty" jsonschema:"one current repository slug; use repo or repos"`
 	Repos   []string           `json:"repos,omitempty" jsonschema:"distinct current repository slugs in execution order; use repo or repos"`
@@ -28,8 +29,8 @@ type manageRepositoryInput struct {
 }
 
 type repositoryActionResult struct {
-	Webhook                    *bitbucket.Webhook      `json:"webhook,omitempty"`
-	Webhooks                   *[]bitbucket.Webhook    `json:"webhooks,omitempty"`
+	Webhook                    *webhookResult          `json:"webhook,omitempty"`
+	Webhooks                   *[]webhookResult        `json:"webhooks,omitempty"`
 	DeletedWebhookUUID         string                  `json:"deleted_webhook_uuid,omitempty"`
 	ContentTrust               string                  `json:"content_trust"`
 	Repository                 *repositoryView         `json:"repository,omitempty"`
@@ -47,6 +48,7 @@ type manageRepositoryResult struct {
 }
 
 type getRepositoryInput struct {
+	requestPacingInput
 	Webhook *webhookReadInput `json:"webhook,omitempty" jsonschema:"list repository webhooks or read one by uuid"`
 	Repo    string            `json:"repo" jsonschema:"repository slug"`
 }

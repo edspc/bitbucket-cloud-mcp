@@ -16,6 +16,18 @@ and schedules can follow up to 20 API pages of at most 4 MiB each. Variable
 lookup stops at the first match. When a lookup needs more pages than that,
 the operation returns an error.
 
+## Request intervals
+
+Tools that can make multiple Bitbucket API requests accept
+`request_interval_ms` from 0 to 60000. The first request starts immediately.
+For example, set `request_interval_ms: 500` on `manage_repository` to space
+request starts at least half a second apart. The interval applies to access
+checks, pagination and other requests within the same call. Omit it or use
+zero for the default timing. Separate calls have independent intervals.
+
+`watch_pipeline` also accepts `poll_interval_seconds` to control how often it
+polls. `request_interval_ms` spaces the API requests that make up a poll.
+
 ## Commit history
 
 `list_commits` lists the commits of `repo`, newest first, one page at a time.
@@ -73,7 +85,8 @@ The result contains `status`, `content_type`, and either JSON `body` or UTF-8
 `text`. Known credential fields and all JSON fields named `value` are redacted,
 including partial variable responses without their secured flag. Configured
 credentials are removed from returned strings. Webhook URLs show the scheme,
-host and any explicit port. Upstream webhook errors and non-JSON webhook
+host and any explicit port. The response sets `url_redacted` when it truncates
+or withholds a URL. Upstream webhook errors and non-JSON webhook
 bodies are withheld because they can echo the full URL. Use dedicated tools
 with browser secret entry for secret-bearing operations.
 
@@ -238,10 +251,11 @@ Create the same webhook in two repositories.
 }
 ```
 
-The server checks every target before writing and asks for one browser approval
-by default. Split batches whose approval details exceed 512 KiB.
-`set_secret: true` adds a browser field for that webhook action,
-shared across the repositories in the call. Separate actions have separate fields.
+The server checks every target before writing. Split batches whose approval
+details exceed 512 KiB. Each webhook secret field is shared across the
+repositories for that action. A batch that requests a new webhook secret
+and also changes existing settings asks for a second confirmation after
+checking the existing objects.
 Batch preflight requires `read:repository:bitbucket` in addition to the scopes
 required by each action.
 
@@ -252,24 +266,34 @@ the first failure and reports `completed`, `failed` or `skipped` for each action
 Earlier successful changes stay applied. Check the failed action's outcome
 before retrying if Bitbucket may already have accepted the write.
 Result bodies share a 256 KiB limit. `result_omitted` means the action's status
-is available and its body exceeded the remaining budget.
+is available and its body exceeded the remaining budget. A successful webhook
+creation still reports its UUID in `created_webhook_uuid`. Clients that supply
+an MCP progress token receive a notification with the repository and UUID after
+each successful webhook creation, before the next action.
 
 ### Repository webhooks
 
 Use `get_repository` with `{"repo":"my-repo","webhook":{}}` to list webhooks.
 Pass `page` and `limit` inside `webhook` for pagination, or supply `uuid`
 to read one webhook. Results contain the configured event keys, active flag,
-description, destination origin and whether a signing secret is set. The
-destination shows the scheme, host and any explicit port.
+description, destination URL and whether a signing secret is set. The default
+URL includes the path and hides query parameters. `url_redacted: true` and
+`url_notice` identify a truncated or withheld URL. The result also reports the
+effective `url_redaction` mode. Set `webhook.url_redaction` to `path+query` to
+show only the origin, or configure a [server default](configuration.md#webhook-url-redaction).
 
 Use `manage_repository` with `webhook.action` set to `list`, `get`,
 `create`, `update` or `delete`. In a batch, put a webhook operation in its own
 action. For creation, provide `settings` containing
 `url`, `description`, `active` and a nonempty `events` array. Use
-`uuid` for get, update and delete. Updates send only supplied fields,
-including `active: false` and empty descriptions. Keep credentials out of
-the webhook URL. Set `set_secret: true` to enter a signing secret in the
-local browser page, or `remove_secret: true` on update to clear it.
+`uuid` for get, update and delete. An update can supply only
+`settings.description` to rename the hook. Omit `settings.url` to preserve the
+full saved destination, including hidden query parameters. The server preserves
+other omitted settings. An explicit `active: false` or empty description still
+applies. Keep credentials out of the webhook URL. Creation requests the signing
+secret on the local browser page before contacting Bitbucket. Pass
+`set_secret: false` to create an unsigned hook. On update, use
+`set_secret: true` to rotate the secret or `remove_secret: true` to clear it.
 
 ```json
 {"repo":"my-repo","webhook":{"action":"create","settings":{"url":"https://example.com/webhook","description":"CI events","active":true,"events":["repo:push"]}}}

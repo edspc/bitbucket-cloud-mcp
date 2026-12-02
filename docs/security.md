@@ -51,8 +51,12 @@ UUID and, when replacing a variable, its UUID and secured flag. Token links
 also bind the source and target repository UUIDs. A changed target or candidate
 requires a fresh approval.
 
-Repository settings, branch rule and webhook writes address the approved
-repository UUID. Key links recheck the pipeline public key and target access
+Repository settings, branch rule and webhook writes use repository UUIDs.
+When creating a webhook with a signing secret, the first page shows the
+requested repositories and actions before the server resolves their UUIDs.
+When the same call modifies existing settings, a second page shows the
+resolved targets and current settings for confirmation.
+Key links recheck the pipeline public key and target access
 keys. Schedule deletions recheck the selected schedule. Project authorization
 checks must finish within the approval deadline. A write already sent to
 Bitbucket can finish after that deadline.

@@ -8,6 +8,7 @@ or credentials.
 | --- | --- |
 | `bitbucket-cloud-mcp` | Serve MCP over stdio |
 | `bitbucket-cloud-mcp --read-only` | Serve with [read-only tools](configuration.md#read-only-mode) |
+| `bitbucket-cloud-mcp --webhook-url-redaction path+query` | Serve with [webhook URL paths hidden](configuration.md#webhook-url-redaction) |
 | `bitbucket-cloud-mcp configure` | Edit [macOS Keychain settings](configuration.md#macos-keychain-setup) in a terminal |
 
 MCP messages go to stdout. Logs and configuration prompts go to stderr.

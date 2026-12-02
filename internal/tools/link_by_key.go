@@ -11,6 +11,7 @@ import (
 )
 
 type linkByKeyInput struct {
+	requestPacingInput
 	SourceRepo string `json:"source_repo" jsonschema:"slug of the repository whose pipelines SSH key is used"`
 	TargetRepo string `json:"target_repo" jsonschema:"slug of the repository that gets the key in its Access Keys"`
 	Force      bool   `json:"force,omitempty" jsonschema:"replace an Access Key that already carries the source_repo label but holds a different key"`

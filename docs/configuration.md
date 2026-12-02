@@ -62,6 +62,21 @@ Set `BITBUCKET_ENABLE_API_PROXY=true` in the operator's environment to register
 `api_request`. It defaults to `false`. Read-only mode hides the tool even when
 the flag is set. See [API proxy limits and policy](tools.md#api-proxy).
 
+## Webhook URL redaction
+
+Set `BITBUCKET_WEBHOOK_URL_REDACTION` or pass
+`--webhook-url-redaction MODE`. The flag overrides the environment variable
+and can be combined with `--read-only`.
+
+| Mode | URL shown by webhook tools |
+| --- | --- |
+| `query` (default) | Scheme, host, port and path |
+| `path+query` | Scheme, host and port |
+
+Both modes hide embedded credentials and fragments. Use `path+query` if
+webhook paths contain credentials. A tool call can request stricter redaction
+with `webhook.url_redaction`. The API proxy shows only the origin.
+
 ## Local system browser
 
 Set `BITBUCKET_LOCAL_BROWSER=true` for a local desktop client without working

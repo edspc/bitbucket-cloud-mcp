@@ -119,6 +119,7 @@ func (t *tools) pipelineStatus(ctx context.Context, repo, id string) (bitbucket.
 }
 
 type pipelineRef struct {
+	requestPacingInput
 	Repo     string `json:"repo" jsonschema:"repository slug"`
 	Pipeline string `json:"pipeline" jsonschema:"build number of the pipeline, such as '42', or its UUID"`
 }
@@ -210,6 +211,7 @@ func (t *tools) getPipeline(ctx context.Context, _ *mcp.CallToolRequest, in getP
 }
 
 type listPipelinesInput struct {
+	requestPacingInput
 	Repo       string `json:"repo" jsonschema:"repository slug"`
 	Branch     string `json:"branch,omitempty" jsonschema:"only pipelines that built this branch"`
 	RefType    string `json:"ref_type,omitempty" jsonschema:"only pipelines that built a branch, a lightweight tag (tag) or an annotated tag (annotated_tag)"`
@@ -293,6 +295,7 @@ type runVariable struct {
 }
 
 type runPipelineInput struct {
+	requestPacingInput
 	Repo            string        `json:"repo" jsonschema:"repository slug"`
 	Branch          string        `json:"branch,omitempty" jsonschema:"branch to build; set either branch or tag"`
 	Tag             string        `json:"tag,omitempty" jsonschema:"tag to build; set either branch or tag"`

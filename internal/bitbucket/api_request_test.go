@@ -167,6 +167,9 @@ func TestAPIRequestRedactsWebhookURLs(t *testing.T) {
 			if !strings.Contains(result, tc.want) {
 				t.Fatalf("response = %s, want %q", result, tc.want)
 			}
+			if err == nil && (!strings.Contains(result, `"url_redacted":true`) || !strings.Contains(result, "truncated")) {
+				t.Fatal("proxy did not disclose URL truncation")
+			}
 			for _, marker := range []string{"username", "password", "path-marker", "query-marker", "fragment-marker"} {
 				if strings.Contains(result, marker) {
 					t.Fatal("webhook URL credentials appeared in the response")

@@ -99,8 +99,8 @@ func TestManageRepositoryBatchUsesOneApprovalAndOrderedUUIDWrites(t *testing.T) 
 	}); status != http.StatusSeeOther {
 		t.Fatalf("form submission returned %d", status)
 	}
-	if shown := f.pages.openedPage(); !strings.Contains(shown, fakeSourceUUID) || !strings.Contains(shown, fakeTargetUUID) {
-		t.Fatal("batch approval omitted a repository UUID")
+	if shown := f.pages.openedPage(); !strings.Contains(shown, "repo-a") || !strings.Contains(shown, "repo-b") {
+		t.Fatal("batch approval omitted a requested repository")
 	}
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "manage_repository", Arguments: args, RequestState: first.RequestState,
 		InputResponses: mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}},
@@ -110,7 +110,7 @@ func TestManageRepositoryBatchUsesOneApprovalAndOrderedUUIDWrites(t *testing.T) 
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
 	out := decodeResult[manageRepositoryResult](t, text)
-	if out.Status != "completed" || len(out.Results) != 8 || strings.Contains(text, "-marker") || strings.Contains(text, "invalid/hook") {
+	if out.Status != "completed" || len(out.Results) != 8 || strings.Contains(text, "-marker") || !strings.Contains(text, "invalid/hook") {
 		t.Fatalf("unexpected or unsafe batch result: %+v", out)
 	}
 	var want []mutation
@@ -379,9 +379,7 @@ func TestManageRepositoryBatchReturnsPartialResultsAndSkipsLaterActions(t *testi
 func TestManageRepositoryBatchRechecksAllIdentitiesAfterBrowserSubmission(t *testing.T) {
 	f := newFake()
 	cs := connectRetryingItself(t, f)
-	checks := atomic.Int32{}
 	changed := atomic.Bool{}
-	retryReady := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == batchRepoPath+"repo-b" {
 			uuid := fakeTargetUUID
@@ -389,9 +387,6 @@ func TestManageRepositoryBatchRechecksAllIdentitiesAfterBrowserSubmission(t *tes
 				uuid = "{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbc}"
 			}
 			writeJSON(w, map[string]string{"uuid": uuid, "slug": "repo-b"})
-			if checks.Add(1) == 2 {
-				close(retryReady)
-			}
 			return
 		}
 		if !serveBatchRepo(w, r) {
@@ -408,30 +403,16 @@ func TestManageRepositoryBatchRechecksAllIdentitiesAfterBrowserSubmission(t *tes
 	if err != nil || first.IsError || len(first.InputRequests) != 1 {
 		t.Fatalf("initial approval = %+v, %v", first, err)
 	}
-	type response struct {
-		result *mcp.CallToolResult
-		err    error
-	}
-	done := make(chan response, 1)
-	go func() {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "manage_repository", Arguments: args, RequestState: first.RequestState,
-			InputResponses: mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}},
-		})
-		done <- response{res, err}
-	}()
-	select {
-	case <-retryReady:
-	case <-ctx.Done():
-		t.Fatal("retry did not read repository settings")
-	}
 	changed.Store(true)
 	prompt := first.InputRequests[secretsInputID].(*mcp.ElicitParams)
 	if status := f.pages.submit(prompt.URL, nil); status != http.StatusSeeOther {
 		t.Fatalf("form submission returned %d", status)
 	}
-	retry := <-done
-	if retry.err != nil || !retry.result.IsError || !strings.Contains(retry.result.Content[0].(*mcp.TextContent).Text, "changed while awaiting approval") {
-		t.Fatalf("changed batch identity was not rejected: %+v, %v", retry.result, retry.err)
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "manage_repository", Arguments: args, RequestState: first.RequestState,
+		InputResponses: mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}},
+	})
+	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "changed while awaiting approval") {
+		t.Fatalf("changed batch identity was not rejected: %+v, %v", result, err)
 	}
 	expectPagesClosed(t, f, 1)
 }

@@ -26,13 +26,29 @@ func TestCommandLine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			handled, err := commandLine(tc.args, &out)
+			options, handled, err := commandLine(tc.args, &out)
 			if handled != tc.handled || (err != nil) != tc.wantErr || !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("handled=%v, err=%v, output=%q", handled, err, out.String())
 			}
 			if tc.want == "" && out.Len() != 0 {
 				t.Fatalf("unexpected stdout: %q", out.String())
 			}
+			if options.readOnly != (tc.name == "read-only") {
+				t.Fatalf("read-only = %v", options.readOnly)
+			}
 		})
+	}
+}
+
+func TestWebhookURLRedactionFlag(t *testing.T) {
+	var out bytes.Buffer
+	options, handled, err := commandLine([]string{"--read-only", "--webhook-url-redaction", "path+query"}, &out)
+	if handled || err != nil || options.webhookURLRedaction != "path+query" || !options.readOnly || out.Len() > 0 {
+		t.Fatalf("server options = %+v, handled = %t, error = %v", options, handled, err)
+	}
+	for _, invalid := range []string{"", "full"} {
+		if _, handled, err = commandLine([]string{"--webhook-url-redaction=" + invalid}, &out); !handled || err == nil {
+			t.Fatalf("invalid mode %q was accepted", invalid)
+		}
 	}
 }

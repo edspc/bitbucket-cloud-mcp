@@ -9,6 +9,7 @@ import (
 )
 
 type getUUIDInput struct {
+	requestPacingInput
 	User        string `json:"user,omitempty" jsonschema:"Atlassian account ID, Bitbucket UUID or me for the authenticated user; omit repo and environment"`
 	Repo        string `json:"repo,omitempty" jsonschema:"repository slug in the configured workspace"`
 	Environment string `json:"environment,omitempty" jsonschema:"exact deployment environment name; omit to get the repository UUID"`

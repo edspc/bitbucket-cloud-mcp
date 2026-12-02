@@ -10,6 +10,7 @@ import (
 )
 
 type listRefsInput struct {
+	requestPacingInput
 	Repo  string `json:"repo" jsonschema:"repository slug"`
 	Limit int    `json:"limit,omitempty" jsonschema:"refs per page; 10 when omitted, at most 50"`
 	Page  int    `json:"page,omitempty" jsonschema:"page from 1; pass next_page with the same limit for more"`

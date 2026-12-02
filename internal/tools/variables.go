@@ -167,6 +167,7 @@ type listVariablesResult struct {
 }
 
 type listVariablesInput struct {
+	requestPacingInput
 	variablePlace
 	Page  int `json:"page,omitempty" jsonschema:"page from 1; pass next_page with the same scope, repo, environment and limit for more"`
 	Limit int `json:"limit,omitempty" jsonschema:"variables per page; 10 when omitted, at most 50"`
@@ -204,6 +205,7 @@ func (t *tools) listVariables(ctx context.Context, _ *mcp.CallToolRequest, in li
 }
 
 type setVariableInput struct {
+	requestPacingInput
 	variablePlace
 	Name    string `json:"name" jsonschema:"variable name: letters, digits and underscores, not starting with a digit"`
 	Value   string `json:"value,omitempty" jsonschema:"value of a plain variable; never pass a value for a secured variable, the user enters it on a local page"`
@@ -297,6 +299,7 @@ func (t *tools) setVariable(ctx context.Context, req *mcp.CallToolRequest, in se
 }
 
 type deleteVariableInput struct {
+	requestPacingInput
 	variablePlace
 	Name string `json:"name" jsonschema:"name of the variable to delete"`
 }

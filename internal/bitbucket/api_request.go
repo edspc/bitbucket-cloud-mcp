@@ -135,7 +135,7 @@ func (c *Client) DoAPIRequest(ctx context.Context, in APIRequest) (APIResponse, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return APIResponse{}, ctx.Err()
@@ -215,16 +215,23 @@ func (c *Client) redactAPIValue(value any, webhook bool) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
+		urlRedacted := false
 		for key, child := range v {
 			// Partial-response fields can omit both the variable's key and its secured flag.
 			if sensitiveAPIField(key) || key == "value" {
 				child = "[REDACTED]"
 			} else if webhook && strings.EqualFold(key, "url") {
 				if raw, ok := child.(string); ok {
-					child = PublicWebhookURL(raw)
+					public := PublicWebhookURL(raw, false)
+					urlRedacted = urlRedacted || public != raw
+					child = public
 				}
 			}
 			out[c.redactAPICredentials(key)] = c.redactAPIValue(child, webhook)
+		}
+		if urlRedacted {
+			out["url_redacted"] = true
+			out["url_notice"] = "The webhook URL was truncated or withheld. Omit settings.url when updating other settings to preserve the full destination."
 		}
 		return out
 	case []any:

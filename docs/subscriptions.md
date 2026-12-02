@@ -38,11 +38,14 @@ update so the client can read the error. Resubscribe to restart polling.
 Subscriptions and [`watch_pipeline`](tools.md#watch_pipeline) share two polling
 slots per server.
 
-The configured Bitbucket account shares a rolling limit of 1,000 repository-data
-requests per hour across tools and subscriptions. A tool call that receives
-HTTP `429` returns retry guidance based on `Retry-After` or Bitbucket's
-`X-RateLimit-Reset` header. A reset over an hour is ignored. Without a retry
-time, the guidance is to try again in a few minutes.
+Bitbucket applies quotas by resource group and credential type across tools
+and subscriptions. Atlassian documents 1,000 requests per rolling hour as
+the repository-data baseline, up to 10,000 for eligible scaled access, and
+1,000 per hour across webhook list, add and remove requests. A tool call that
+receives HTTP `429` reports the quota from `X-RateLimit-Limit` and its resource
+group when provided. It uses `Retry-After` for the wait or a bounded
+`X-RateLimit-Reset` hint. Without a usable wait, it advises backoff. Without a
+reported quota, it points to the [current Atlassian limits](https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/).
 
 A subscription treats `429` as a pause. It waits at least one poll interval
 when the server provides a retry time. Without one, it starts at two intervals

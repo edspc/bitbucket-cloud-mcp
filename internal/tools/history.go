@@ -12,6 +12,7 @@ import (
 )
 
 type listCommitsInput struct {
+	requestPacingInput
 	Repo          string `json:"repo" jsonschema:"repository slug"`
 	Revision      string `json:"revision,omitempty" jsonschema:"branch, tag or commit; omitted includes all branches and tags; use the returned revision SHA for later pages"`
 	Path          string `json:"path,omitempty" jsonschema:"file or directory path; mutually exclusive with prefix; omitted lists repository history"`

@@ -35,7 +35,7 @@ func TestRateLimitWait(t *testing.T) {
 		"past date, reset":        {http.Header{"Retry-After": {date(-time.Minute)}, "X-Ratelimit-Reset": {"60"}}, time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := rateLimitWait(tc.header, now); got != tc.want {
+			if got, _ := rateLimitWait(tc.header, now); got != tc.want {
 				t.Fatalf("rateLimitWait(%v) = %v, want %v", tc.header, got, tc.want)
 			}
 		})
@@ -50,19 +50,20 @@ func TestRateLimitedError(t *testing.T) {
 		want     string
 	}{
 		"a wait said": {
-			http.Header{"Retry-After": {"90"}},
+			http.Header{"Retry-After": {"90"}, "X-Ratelimit-Limit": {"5000"}, "X-Ratelimit-Resource": {"api"}},
 			`{"type": "error", "error": {"message": "Rate limit for this resource has been exceeded."}}`,
 			90 * time.Second,
 			"bitbucket GET /2.0/repositories/ws/repo-a/pipelines/7: 429: Rate limit for this resource has been exceeded. " +
-				"Bitbucket counts requests over a rolling hour, those of everything that uses the same Atlassian account or access token; try again in 1m30s",
+				"Wait at least 90 seconds before retrying (Retry-After). Resource group \"api\". " +
+				"Bitbucket reports a total quota of 5000 requests per rolling hour (X-RateLimit-Limit).",
 		},
 		"no wait said": {
 			http.Header{},
 			"Rate limit for this resource has been exceeded",
 			0,
 			"bitbucket GET /2.0/repositories/ws/repo-a/pipelines/7: 429: Too Many Requests. " +
-				"Bitbucket counts requests over a rolling hour, those of everything that uses the same Atlassian account or access token; " +
-				"try again in a few minutes, as earlier requests leave the hour",
+				"Bitbucket did not report a usable retry time. Pause requests and use backoff before retrying. " +
+				"Bitbucket did not report the quota for this request. Check the current limits for this endpoint and credential type: " + rateLimitDocs,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

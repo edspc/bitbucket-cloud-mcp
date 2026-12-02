@@ -2,30 +2,51 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+
+	"github.com/edspc/bitbucket-cloud-mcp/internal/tools"
 )
 
 const version = "0.9.2"
 
+type serverOptions struct {
+	readOnly            bool
+	webhookURLRedaction string
+}
+
 // Informational commands exit before loading credentials or starting the stdio protocol.
-func commandLine(args []string, out io.Writer) (bool, error) {
-	if len(args) == 0 {
-		return false, nil
-	}
-	if len(args) != 1 {
-		return true, errors.New("expected no arguments, configure, --read-only, --help or --version")
+func commandLine(args []string, out io.Writer) (serverOptions, bool, error) {
+	var options serverOptions
+	if len(args) != 1 || args[0] != "--version" && args[0] != "--help" && args[0] != "-h" {
+		flags := flag.NewFlagSet("bitbucket-cloud-mcp", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		flags.BoolVar(&options.readOnly, "read-only", false, "")
+		flags.Func("webhook-url-redaction", "", func(mode string) error {
+			if !tools.ValidWebhookRedaction(mode) {
+				return errors.New("must be query or path+query")
+			}
+			options.webhookURLRedaction = mode
+			return nil
+		})
+		if err := flags.Parse(args); err != nil {
+			return options, true, fmt.Errorf("unknown argument or invalid flag value: %w", err)
+		}
+		if flags.NArg() != 0 {
+			return options, true, fmt.Errorf("unknown argument %q; use --help", flags.Arg(0))
+		}
+		return options, false, nil
 	}
 	var err error
 	switch args[0] {
-	case "--read-only":
-		return false, nil
 	case "--version":
 		_, err = fmt.Fprintf(out, "bitbucket-cloud-mcp %s\n", version)
 	case "--help", "-h":
-		_, err = io.WriteString(out, `Usage: bitbucket-cloud-mcp [configure | --read-only | --help | --version]
+		_, err = io.WriteString(out, `Usage: bitbucket-cloud-mcp [--read-only] [--webhook-url-redaction MODE]
+       bitbucket-cloud-mcp configure | --help | --version
 
-Run without arguments or with --read-only to serve MCP over stdin/stdout.
+Run with the server options above to serve MCP over stdin/stdout.
 The MCP client starts this process; no background service is needed.
 
 configure edits one saved setting or runs full setup, saving to macOS Keychain.
@@ -57,6 +78,10 @@ Optional local browser (disabled by default):
 Optional read-only mode:
   --read-only or BITBUCKET_READ_ONLY=true registers only read-only tools.
 
+Optional webhook URL redaction:
+  --webhook-url-redaction or BITBUCKET_WEBHOOK_URL_REDACTION
+  query (default) keeps the path, path+query shows only the origin.
+
 Optional API proxy (disabled by default):
   BITBUCKET_ENABLE_API_PROXY   Set true to register api_request
   Proxy requests require unrestricted repository/project/ref policy and no
@@ -65,8 +90,6 @@ Optional API proxy (disabled by default):
 --help and --version do not require environment configuration.
 Documentation: https://github.com/edspc/bitbucket-cloud-mcp#readme
 `)
-	default:
-		err = fmt.Errorf("unknown argument %q; use --help", args[0])
 	}
-	return true, err
+	return options, true, err
 }

@@ -2,6 +2,7 @@ package bitbucket
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -27,16 +28,31 @@ type WebhookSettings struct {
 
 type WebhookWrite struct {
 	WebhookSettings
-	Secret *string `json:"secret,omitempty"`
+	Secret       *string `json:"secret,omitempty"`
+	RemoveSecret bool    `json:"-"`
 }
 
-// PublicWebhookURL returns the origin because webhook credentials can be part of the path.
-func PublicWebhookURL(raw string) string {
+func (w WebhookWrite) MarshalJSON() ([]byte, error) {
+	if w.RemoveSecret {
+		return json.Marshal(struct {
+			WebhookSettings
+			Secret *string `json:"secret"`
+		}{WebhookSettings: w.WebhookSettings})
+	}
+	type payload WebhookWrite
+	return json.Marshal(payload(w))
+}
+
+// PublicWebhookURL hides user info, query and fragment, and optionally the path.
+func PublicWebhookURL(raw string, includePath bool) string {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return ""
 	}
 	origin := url.URL{Scheme: u.Scheme, Host: u.Host}
+	if includePath {
+		origin.Path, origin.RawPath = u.Path, u.RawPath
+	}
 	return origin.String()
 }
 

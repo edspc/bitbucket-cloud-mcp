@@ -18,6 +18,7 @@ const (
 )
 
 type sourceInput struct {
+	requestPacingInput
 	Repo     string `json:"repo" jsonschema:"repository slug"`
 	Revision string `json:"revision" jsonschema:"branch name, tag or commit hash; use the returned full commit SHA for continuations"`
 	Path     string `json:"path" jsonschema:"repository-relative path with slash separators; empty for the root directory"`

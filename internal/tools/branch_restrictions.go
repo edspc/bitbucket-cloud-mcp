@@ -71,6 +71,7 @@ func validateBranchRule(fields bitbucket.BranchRuleFields, kind string) error {
 }
 
 type getBranchRestrictionsInput struct {
+	requestPacingInput
 	Repo  string `json:"repo" jsonschema:"repository slug"`
 	ID    int    `json:"id,omitempty" jsonschema:"rule ID; omit to list rules"`
 	Page  int    `json:"page,omitempty" jsonschema:"list page starting at 1"`

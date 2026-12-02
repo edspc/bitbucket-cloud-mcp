@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -10,19 +11,26 @@ import (
 	"time"
 
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	WebhookRedactQuery     = "query"
+	WebhookRedactPathQuery = "path+query"
 )
 
 type webhookReadInput struct {
-	UUID  string `json:"uuid,omitempty" jsonschema:"webhook UUID; omit to list webhooks"`
-	Page  int    `json:"page,omitempty" jsonschema:"list page from 1"`
-	Limit int    `json:"limit,omitempty" jsonschema:"webhooks per page; 10 by default, at most 50"`
+	UUID         string `json:"uuid,omitempty" jsonschema:"webhook UUID; omit to list webhooks"`
+	Page         int    `json:"page,omitempty" jsonschema:"list page from 1"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"webhooks per page; 10 by default, at most 50"`
+	URLRedaction string `json:"url_redaction,omitempty" jsonschema:"query or path+query; a server setting of path+query always applies"`
 }
 
 type webhookInput struct {
 	webhookReadInput
 	Action       string                     `json:"action" jsonschema:"list, get, create, update or delete"`
 	Settings     *bitbucket.WebhookSettings `json:"settings,omitempty" jsonschema:"webhook URL, description, active flag and subscribed events"`
-	SetSecret    bool                       `json:"set_secret,omitempty" jsonschema:"enter a new HMAC signing secret in the browser approval page"`
+	SetSecret    *bool                      `json:"set_secret,omitempty" jsonschema:"create prompts for an HMAC signing secret by default; pass false for an unsigned webhook; on update pass true to rotate the secret in the browser"`
 	RemoveSecret bool                       `json:"remove_secret,omitempty" jsonschema:"clear an existing signing secret"`
 }
 
@@ -35,13 +43,52 @@ func webhookUUID(value string) (string, error) {
 	return braced(id), nil
 }
 
-func webhookView(hook bitbucket.Webhook) bitbucket.Webhook {
-	hook.URL = bitbucket.PublicWebhookURL(hook.URL)
-	return hook
+type webhookResult struct {
+	bitbucket.Webhook
+	URLRedacted  bool   `json:"url_redacted" jsonschema:"true when url was truncated or withheld; never use a redacted URL as an update value"`
+	URLRedaction string `json:"url_redaction" jsonschema:"configured redaction; query hides query parameters, path+query hides path and query; credentials and fragments are always hidden"`
+	URLNotice    string `json:"url_notice,omitempty" jsonschema:"explanation of the truncated URL and how to preserve the saved destination"`
+}
+
+func ValidWebhookRedaction(mode string) bool {
+	return mode == WebhookRedactQuery || mode == WebhookRedactPathQuery
+}
+
+func (t *tools) webhookView(hook bitbucket.Webhook, requested string) webhookResult {
+	mode := WebhookRedactQuery
+	if t.policy.WebhookURLRedaction == WebhookRedactPathQuery || requested == WebhookRedactPathQuery {
+		mode = WebhookRedactPathQuery
+	}
+	result := webhookResult{Webhook: hook, URLRedaction: mode}
+	result.URL = bitbucket.PublicWebhookURL(hook.URL, mode == WebhookRedactQuery)
+	result.URLRedacted = result.URL != hook.URL
+	if result.URLRedacted {
+		result.URLNotice = "The webhook URL was truncated or withheld. Omit settings.url when updating other settings to preserve the full destination."
+	}
+	return result
+}
+
+func (t *tools) reportWebhookCreated(ctx context.Context, req *mcp.CallToolRequest, repo, uuid string, completed, total int) {
+	token := req.Params.GetProgressToken()
+	if token == nil {
+		return
+	}
+	message := fmt.Sprintf("Webhook created in repository %q", repo)
+	if bitbucket.ValidRepositoryUUID(uuid) {
+		message += " with UUID " + uuid
+	}
+	if err := req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+		ProgressToken: token, Progress: float64(completed), Total: float64(total), Message: message,
+	}); err != nil {
+		t.log.WarnContext(ctx, "sending webhook creation progress", "error", err)
+	}
 }
 
 func (t *tools) readWebhooks(ctx context.Context, repo string, in webhookReadInput, before *bitbucket.Repository) (repositoryActionResult, error) {
 	out := repositoryActionResult{ContentTrust: "untrusted"}
+	if err := in.validateURLRedaction(); err != nil {
+		return out, err
+	}
 	if in.UUID != "" {
 		if in.Page != 0 || in.Limit != 0 {
 			return out, errors.New("page and limit apply only to webhook listing")
@@ -54,7 +101,7 @@ func (t *tools) readWebhooks(ctx context.Context, repo string, in webhookReadInp
 		if err != nil {
 			return out, err
 		}
-		view := webhookView(hook)
+		view := t.webhookView(hook, in.URLRedaction)
 		out.Webhook = &view
 		return out, nil
 	}
@@ -66,17 +113,34 @@ func (t *tools) readWebhooks(ctx context.Context, repo string, in webhookReadInp
 	if err != nil {
 		return out, err
 	}
-	views := make([]bitbucket.Webhook, 0, len(hooks.Values))
+	views := make([]webhookResult, 0, len(hooks.Values))
 	for _, hook := range hooks.Values {
-		views = append(views, webhookView(hook))
+		views = append(views, t.webhookView(hook, in.URLRedaction))
 	}
 	out.Webhooks, out.NextPage, out.Total = &views, nextPage(page, hooks.More), hooks.Total
 	return out, nil
 }
 
+func (in webhookReadInput) validateURLRedaction() error {
+	if in.URLRedaction != "" && !ValidWebhookRedaction(in.URLRedaction) {
+		return errors.New("webhook url_redaction must be query or path+query")
+	}
+	return nil
+}
+
+func (in webhookInput) needsSecret() bool {
+	if in.SetSecret != nil {
+		return *in.SetSecret
+	}
+	return in.Action == "create"
+}
+
 func (in webhookInput) validate() error {
+	if err := in.validateURLRedaction(); err != nil {
+		return err
+	}
 	if in.Action == "list" || in.Action == "get" {
-		if in.Settings != nil || in.SetSecret || in.RemoveSecret || (in.Action == "get") != (in.UUID != "") {
+		if in.Settings != nil || in.needsSecret() || in.RemoveSecret || (in.Action == "get") != (in.UUID != "") {
 			return errors.New("get requires a uuid, list omits it, and neither accepts changes")
 		}
 		if in.Action == "get" {
@@ -100,7 +164,7 @@ func (in webhookInput) validate() error {
 }
 
 func (in webhookInput) writeFields() (*bitbucket.WebhookWrite, error) {
-	if in.SetSecret && in.RemoveSecret {
+	if in.needsSecret() && in.RemoveSecret {
 		return nil, errors.New("set_secret and remove_secret are mutually exclusive")
 	}
 	if in.Page != 0 || in.Limit != 0 {
@@ -116,11 +180,11 @@ func (in webhookInput) writeFields() (*bitbucket.WebhookWrite, error) {
 			return nil, errors.New("creating a webhook requires url, description, active and events, with no uuid or remove_secret")
 		}
 	case "update":
-		if fields.WebhookSettings == (bitbucket.WebhookSettings{}) && !in.SetSecret && !in.RemoveSecret {
+		if fields.WebhookSettings == (bitbucket.WebhookSettings{}) && !in.needsSecret() && !in.RemoveSecret {
 			return nil, errors.New("updating a webhook requires at least one change")
 		}
 	case "delete":
-		if in.Settings != nil || in.SetSecret || in.RemoveSecret {
+		if in.Settings != nil || in.needsSecret() || in.RemoveSecret {
 			return nil, errors.New("deleting a webhook takes only its uuid")
 		}
 		return nil, nil
@@ -145,9 +209,7 @@ func (in webhookInput) writeFields() (*bitbucket.WebhookWrite, error) {
 			seen[event] = true
 		}
 	}
-	if in.RemoveSecret {
-		fields.Secret = new(string)
-	}
+	fields.RemoveSecret = in.RemoveSecret
 	return &fields, nil
 }
 
@@ -164,20 +226,36 @@ func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbuck
 		if err != nil {
 			return repositoryOperation{}, err
 		}
-		hook, err := t.bb.Webhook(ctx, repo, id, nil)
+		hook, err := t.bb.Webhook(ctx, repo, id, &beforeRepo)
 		if err != nil {
 			return repositoryOperation{}, err
 		}
 		current = &hook
-		view := webhookView(hook)
+		view := t.webhookView(hook, args.URLRedaction)
 		operation.approval.CurrentWebhook = &view
 		operation.hiddenURL = hook.URL
+		if write != nil {
+			// Bitbucket's PUT takes a webhook configuration. Fill missing fields
+			// from the live hook, including the full URL kept off the MCP wire.
+			if write.URL == nil {
+				write.URL = &current.URL
+			}
+			if write.Description == nil {
+				write.Description = &current.Description
+			}
+			if write.Active == nil {
+				write.Active = &current.Active
+			}
+			if write.Events == nil {
+				write.Events = &current.Events
+			}
+		}
 	}
 	operation.apply = func(ctx context.Context, until time.Time, signingSecret string) (repositoryActionResult, error) {
 		if current != nil {
 			checkCtx, cancel := context.WithDeadline(ctx, until)
 			defer cancel()
-			hook, err := t.bb.Webhook(checkCtx, repo, id, nil)
+			hook, err := t.bb.Webhook(checkCtx, repo, id, &beforeRepo)
 			if err != nil {
 				return repositoryActionResult{}, err
 			}
@@ -185,7 +263,7 @@ func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbuck
 				return repositoryActionResult{}, errors.New("webhook changed while awaiting approval; call the tool again")
 			}
 		}
-		if args.SetSecret {
+		if args.needsSecret() {
 			write.Secret = &signingSecret
 		}
 		hook, err := t.bb.WriteWebhook(bitbucket.WithWriteDeadline(ctx, until), repo, beforeRepo, id, write)
@@ -195,7 +273,7 @@ func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbuck
 		if write == nil {
 			return repositoryActionResult{ContentTrust: "untrusted", DeletedWebhookUUID: id}, nil
 		}
-		view := webhookView(hook)
+		view := t.webhookView(hook, args.URLRedaction)
 		return repositoryActionResult{ContentTrust: "untrusted", Webhook: &view}, nil
 	}
 	return operation, nil
