@@ -9,7 +9,7 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/tools"
 )
 
-const version = "0.9.2"
+const version = "0.9.3"
 
 type serverOptions struct {
 	readOnly            bool
