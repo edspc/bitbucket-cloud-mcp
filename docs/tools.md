@@ -259,6 +259,13 @@ checking the existing objects.
 Batch preflight requires `read:repository:bitbucket` in addition to the scopes
 required by each action.
 
+For a batch that only creates webhooks, the server resolves the selected
+repositories through a filtered lookup and writes to their UUIDs. With
+repository or project restrictions, each target is checked immediately before
+its write. The first write can use its preflight check when it came from the
+last lookup. For ten targets on one page, a signed webhook per repository takes
+11 requests with unrestricted repository access or 20 with restrictions.
+
 The batch result includes an overall `status` of `completed`, `partial` or
 `failed`. Each entry in `results` has the repository, one-based action index
 and its status. Bitbucket processes separate requests. The server stops on

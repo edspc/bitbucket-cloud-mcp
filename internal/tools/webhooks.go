@@ -213,7 +213,7 @@ func (in webhookInput) writeFields() (*bitbucket.WebhookWrite, error) {
 	return &fields, nil
 }
 
-func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbucket.Repository, args webhookInput) (repositoryOperation, error) {
+func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbucket.Repository, args webhookInput, recheckCreate bool) (repositoryOperation, error) {
 	write, err := args.writeFields()
 	if err != nil {
 		return repositoryOperation{}, err
@@ -266,7 +266,14 @@ func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbuck
 		if args.needsSecret() {
 			write.Secret = &signingSecret
 		}
-		hook, err := t.bb.WriteWebhook(bitbucket.WithWriteDeadline(ctx, until), repo, beforeRepo, id, write)
+		writeCtx := bitbucket.WithWriteDeadline(ctx, until)
+		var hook bitbucket.Webhook
+		var err error
+		if args.Action == "create" {
+			hook, err = t.bb.CreateWebhook(writeCtx, repo, beforeRepo, *write, recheckCreate)
+		} else {
+			hook, err = t.bb.WriteWebhook(writeCtx, repo, beforeRepo, id, write)
+		}
 		if err != nil {
 			return repositoryActionResult{}, err
 		}

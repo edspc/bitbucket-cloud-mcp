@@ -141,13 +141,34 @@ func repositorySecretFields(actions []repositoryAction, batch bool) []secretFiel
 
 func (t *tools) prepareRepositoryPlan(ctx context.Context, repos []string, actions []repositoryAction, fields []secretField, batch bool) (repositoryPlan, error) {
 	var plan repositoryPlan
+	createOnly := !slices.ContainsFunc(actions, func(action repositoryAction) bool {
+		return action.Webhook == nil || action.Webhook.Action != "create"
+	})
+	var targets []bitbucket.Repository
+	var firstCheckedLast bool
+	if createOnly {
+		var err error
+		targets, firstCheckedLast, err = t.bb.WebhookRepositories(ctx, repos)
+		if err != nil {
+			return repositoryPlan{}, err
+		}
+	}
+	// A preflight lookup immediately followed by the first create can serve as
+	// its live authorization. Other scoped targets get an individual check.
+	scoped := t.policy.Repositories != nil || t.policy.Projects != nil || t.policy.hasRepositoryToolRules()
 	// Count each repeated action before building the full browser preview.
 	remaining := maxRepositoryApprovalBytes
 	seen := make(map[string]bool)
-	for _, repo := range repos {
-		before, err := t.bb.RepositorySettings(ctx, repo)
-		if err != nil {
-			return repositoryPlan{}, fmt.Errorf("repository %q: %w", repo, err)
+	for i, repo := range repos {
+		var before bitbucket.Repository
+		if createOnly {
+			before = targets[i]
+		} else {
+			var err error
+			before, err = t.bb.RepositorySettings(ctx, repo)
+			if err != nil {
+				return repositoryPlan{}, fmt.Errorf("repository %q: %w", repo, err)
+			}
 		}
 		if batch {
 			if !bitbucket.ValidRepositoryUUID(before.UUID) {
@@ -162,10 +183,12 @@ func (t *tools) prepareRepositoryPlan(ctx context.Context, repos []string, actio
 		target := repositoryTargetApproval{Repo: repo, UUID: before.UUID, Project: before.Project.Key, ProjectUUID: before.Project.UUID}
 		remaining -= len(target.Repo) + len(target.UUID) + len(target.Project) + len(target.ProjectUUID)
 		secretIndex := 0
-		for i, action := range actions {
-			operation, err := t.planRepositoryAction(ctx, repo, before, action)
+		for j, action := range actions {
+			firstCheckCurrent := firstCheckedLast && i == 0 && j == 0
+			recheckCreate := !createOnly || scoped && !firstCheckCurrent
+			operation, err := t.planRepositoryAction(ctx, repo, before, action, recheckCreate)
 			if err != nil {
-				return repositoryPlan{}, fmt.Errorf("repository %q action %d: %w", repo, i+1, err)
+				return repositoryPlan{}, fmt.Errorf("repository %q action %d: %w", repo, j+1, err)
 			}
 			operation.approval.repositoryAction = action
 			if action.Webhook != nil && action.Webhook.needsSecret() {
@@ -191,7 +214,7 @@ func (t *tools) prepareRepositoryPlan(ctx context.Context, repos []string, actio
 	return plan, nil
 }
 
-func (t *tools) planRepositoryAction(ctx context.Context, repo string, before bitbucket.Repository, action repositoryAction) (repositoryOperation, error) {
+func (t *tools) planRepositoryAction(ctx context.Context, repo string, before bitbucket.Repository, action repositoryAction, recheckCreate bool) (repositoryOperation, error) {
 	switch {
 	case !action.writes():
 		return repositoryOperation{apply: func(ctx context.Context, until time.Time, _ string) (repositoryActionResult, error) {
@@ -206,7 +229,7 @@ func (t *tools) planRepositoryAction(ctx context.Context, repo string, before bi
 	case action.BranchRestriction != nil:
 		return t.planBranchRestriction(ctx, repo, before, *action.BranchRestriction)
 	case action.Webhook != nil:
-		return t.planWebhook(ctx, repo, before, *action.Webhook)
+		return t.planWebhook(ctx, repo, before, *action.Webhook, recheckCreate)
 	default:
 		return t.planRepositorySettings(ctx, repo, before, action)
 	}

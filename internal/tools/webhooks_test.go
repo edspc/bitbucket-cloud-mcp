@@ -199,7 +199,11 @@ func TestWebhookCreateReportsProgressBeforeTheNextWrite(t *testing.T) {
 	}
 	cs := connectWith(t, f, opts, "")
 	f.tools.bb = bitbucket.New(&http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveBatchRepo(w, r) {
+		if r.Method == http.MethodGet && r.URL.Path == strings.TrimSuffix(batchRepoPath, "/") {
+			writeJSON(w, map[string]any{"values": []bitbucket.Repository{
+				{UUID: fakeTargetUUID, Slug: "repo-b"},
+				{UUID: fakeSourceUUID, Slug: "repo-a"},
+			}})
 			return
 		}
 		if r.Method != http.MethodPost {

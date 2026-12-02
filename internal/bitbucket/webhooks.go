@@ -3,6 +3,7 @@ package bitbucket
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -83,23 +84,45 @@ func (c *Client) Webhook(ctx context.Context, repo, id string, before *Repositor
 	return hook, err
 }
 
+// CreateWebhook writes to a resolved repository UUID. Recheck the slug and
+// project before writing when repository policy can change after batch preflight.
+func (c *Client) CreateWebhook(ctx context.Context, repo string, before Repository, write WebhookWrite, recheck bool) (Webhook, error) {
+	checkCtx, cancel := repositoryCheckContext(ctx)
+	defer cancel()
+	if err := c.checkWebhookRepositorySlug(repo); err != nil {
+		return Webhook{}, err
+	}
+	if err := c.checkWebhookRepository(repo, before); err != nil {
+		return Webhook{}, err
+	}
+	if recheck {
+		current, err := c.webhookRepository(checkCtx, repo)
+		if err != nil {
+			return Webhook{}, err
+		}
+		if current.UUID != before.UUID || current.Project.Key != before.Project.Key || current.Project.UUID != before.Project.UUID {
+			return Webhook{}, errors.New("repository identity or project changed; call the tool again")
+		}
+	}
+	if err := checkCtx.Err(); err != nil {
+		return Webhook{}, err
+	}
+	var hook Webhook
+	err := c.sendUnchecked(ctx, http.MethodPost, APIURL+c.repoPath(before.UUID, "hooks"), c.basicAuth, write, &hook)
+	return hook, err
+}
+
 func (c *Client) WriteWebhook(ctx context.Context, repo string, before Repository, id string, write *WebhookWrite) (Webhook, error) {
 	checkCtx, cancel := repositoryCheckContext(ctx)
 	defer cancel()
 	if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
 		return Webhook{}, err
 	}
-	path := c.repoPath(before.UUID, "hooks")
-	var hook Webhook
-	switch {
-	case id == "":
-		err := c.sendUnchecked(ctx, http.MethodPost, APIURL+path, c.basicAuth, *write, &hook)
-		return hook, err
-	case write == nil:
-		err := c.sendUnchecked(ctx, http.MethodDelete, APIURL+path+escapedPath(id), c.basicAuth, nil, nil)
-		return hook, err
-	default:
-		err := c.sendUnchecked(ctx, http.MethodPut, APIURL+path+escapedPath(id), c.basicAuth, *write, &hook)
-		return hook, err
+	path := c.repoPath(before.UUID, "hooks", id)
+	if write == nil {
+		return Webhook{}, c.sendUnchecked(ctx, http.MethodDelete, APIURL+path, c.basicAuth, nil, nil)
 	}
+	var hook Webhook
+	err := c.sendUnchecked(ctx, http.MethodPut, APIURL+path, c.basicAuth, *write, &hook)
+	return hook, err
 }
