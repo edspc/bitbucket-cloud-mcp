@@ -17,13 +17,17 @@ import (
 func TestRunPipelineSendsTarget(t *testing.T) {
 	var path, body string
 	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q}`, testRepoUUID)
+			return
+		}
 		path = r.Method + " " + r.URL.Path
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprint(w, `{"uuid": "{p-1}", "build_number": 7, "state": {"name": "PENDING"}}`)
 	})
-	p, err := c.RunPipeline(context.Background(), "repo-a", RunRequest{
+	p, err := c.RunPipeline(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, RunRequest{
 		Target: PipelineTarget{
 			Type: "pipeline_ref_target", RefType: "branch", RefName: "main",
 			Commit: &Commit{Type: "commit", Hash: "abc"}, Selector: &Selector{Type: "custom", Pattern: "deploy"},
@@ -33,7 +37,7 @@ func TestRunPipelineSendsTarget(t *testing.T) {
 	if err != nil || p.BuildNumber != 7 || p.State.String() != "PENDING" {
 		t.Fatalf("RunPipeline = %+v, %v", p, err)
 	}
-	if path != "POST /2.0/repositories/ws/repo-a/pipelines/" {
+	if path != "POST /2.0/repositories/ws/"+testRepoUUID+"/pipelines/" {
 		t.Errorf("request = %s", path)
 	}
 	want := `{"target":{"type":"pipeline_ref_target","ref_type":"branch","ref_name":"main","commit":{"type":"commit","hash":"abc"},` +

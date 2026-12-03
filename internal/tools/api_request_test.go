@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -28,6 +29,9 @@ func TestAPIProxyNotRegisteredByDefault(t *testing.T) {
 				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 					t.Fatal("proxy annotations promise read-only behavior")
 				}
+				if !strings.Contains(tool.Description, "Never put secrets in readable fields") {
+					t.Fatal("proxy description does not tell the model to avoid readable fields")
+				}
 			}
 		}
 		if found != enabled {
@@ -42,6 +46,109 @@ func TestAPIProxyNotRegisteredByDefault(t *testing.T) {
 			if !strings.Contains(out, `"content_trust":"untrusted"`) || !strings.Contains(out, `"status":200`) {
 				t.Fatal(out)
 			}
+		}
+	}
+}
+
+func TestAPIProxyBrowserSecretsAndSessionReferences(t *testing.T) {
+	const oneTime = "  input-only-value\nsecond line  "
+	const remembered = "stored-only-value"
+	f := newFake()
+	s := newTestServer(t, f, Policy{APIProxyEnabled: true, ConfirmationTools: []string{"run_pipeline"}})
+	requests := 0
+	f.tools.bb = bitbucket.New(&http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost || r.URL.Path != "/2.0/repositories/ws/repo-a/hooks" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected API destination %s %s", r.Method, r.URL)
+		}
+		var payload struct {
+			Secret string `json:"secret"`
+		}
+		want := remembered
+		if requests == 1 {
+			want = oneTime
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Secret != want {
+			t.Error("API request did not substitute the correct secret")
+		}
+		if requests == 3 {
+			w.Header().Set("X-RateLimit-Resource", remembered)
+			w.WriteHeader(http.StatusTooManyRequests)
+		} else {
+			w.WriteHeader(http.StatusCreated)
+		}
+		writeJSON(w, map[string]string{"echo": want, "encoded": "encoded-echo"})
+	})}}, bitbucket.Config{Workspace: "ws", Token: "server-token"})
+	u := &fakeUser{pages: f.pages, action: "accept", values: url.Values{
+		"secret": {remembered}, "signing": {strings.ReplaceAll(oneTime, "\n", "\r\n")},
+	}}
+	cs := connectClient(t, s, clientOptions(u.elicit), "")
+	args := map[string]any{
+		"method": "POST", "path": "/repositories/ws/repo-a/hooks",
+		"body":    map[string]any{"secret": map[string]string{"$secret": "signing"}},
+		"secrets": map[string]any{"signing": map[string]string{"description": "one-time signing key"}},
+	}
+	checkResult := func(raw string) {
+		t.Helper()
+		if strings.Contains(raw, "input-only-value") || strings.Contains(raw, remembered) || strings.Contains(raw, "encoded-echo") {
+			t.Fatal("secret-bearing upstream response reached the model")
+		}
+	}
+	raw := mustCall(t, cs, "api_request", args)
+	checkResult(raw)
+	result := decodeResult[apiRequestResult](t, raw)
+	opened := f.pages.openedPage()
+	if !result.ResponseWithheld || result.Status != http.StatusCreated || requests != 1 ||
+		!strings.Contains(opened, "one-time signing key") || !strings.Contains(opened, "<textarea") {
+		t.Fatal("one-time secret did not use the protected browser flow")
+	}
+	raw = mustCall(t, cs, "store_secret", map[string]any{"description": "Reusable webhook signing key"})
+	checkResult(raw)
+	ref := decodeResult[storeSecretResult](t, raw).SecretRef
+	if !strings.HasPrefix(ref, "sec_") || requests != 1 {
+		t.Fatal("store_secret did not return an opaque reference")
+	}
+	args["secrets"] = map[string]any{"signing": map[string]string{"secret_ref": ref}}
+	other := connectClient(t, s, clientOptions(nil), "")
+	if out, failed := call(t, other, "api_request", args); !failed || !strings.Contains(out, "different or closed MCP session") || requests != 1 {
+		t.Fatal("another session used the stored reference")
+	}
+	checkResult(mustCall(t, cs, "api_request", args))
+	if page := f.pages.openedPage(); !strings.Contains(page, "Reusable webhook signing key") || strings.Contains(page, remembered) {
+		t.Fatal("approval did not identify the reference safely")
+	}
+	raw, failed := call(t, cs, "api_request", args)
+	checkResult(raw)
+	if !failed || !strings.Contains(raw, "429") || !strings.Contains(raw, "Rate-limit headers were withheld") ||
+		!strings.Contains(raw, "api-request-limits") || requests != 3 || len(u.asked()) != 4 {
+		t.Fatal("reuse bypassed approval or hid the rate-limit status")
+	}
+	if err := cs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		f.tools.mu.Lock()
+		defer f.tools.mu.Unlock()
+		return len(f.tools.sessionSecrets) == 0
+	})
+}
+
+func TestAPIProxyRejectsInvalidSecretTemplatesBeforeBrowser(t *testing.T) {
+	f := newFake()
+	u := &fakeUser{pages: f.pages, action: "accept", values: url.Values{}}
+	cs := connectClient(t, newTestServer(t, f, Policy{APIProxyEnabled: true}), clientOptions(u.elicit), "")
+	for _, body := range []any{
+		map[string]string{"secret": "literal"},
+		map[string]any{"secret": map[string]string{"$secret": "undeclared"}},
+		map[string]any{"secret": map[string]string{"$secret": "key", "other": "value"}},
+		map[string]string{"description": "unused declaration"},
+	} {
+		_, failed := call(t, cs, "api_request", map[string]any{
+			"method": "POST", "path": "/repositories/ws/repo-a/hooks", "body": body,
+			"secrets": map[string]any{"key": map[string]string{}},
+		})
+		if !failed || f.pages.served() {
+			t.Fatal("invalid secret template reached browser approval")
 		}
 	}
 }

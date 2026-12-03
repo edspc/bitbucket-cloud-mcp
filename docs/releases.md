@@ -11,9 +11,18 @@ to pass on the selected commit. It then updates the version in
 and pushes the version commit and annotated tag atomically. GoReleaser
 publishes the binaries and changelog.
 
-The workflow stops if the resulting tag or release already exists. If
-publication fails after the version commit and tag are pushed, recover
-using that tag. A second bump would create a different version.
+The branch run stops if the resulting tag or release already exists. If
+publication fails after the tag is pushed, dispatch the workflow on that tag.
+Replace `v0.8.0` with the tag of the failed release.
+
+```bash
+gh workflow run release.yml --ref v0.8.0
+```
+
+The tag must contain this workflow, and its version must match the executable
+version. The retry reruns security checks and tests on the tagged commit. It
+builds the same version and resumes publication, replacing any artifacts from
+the failed upload in a draft. A published release stops the retry.
 
 ## Build locally
 

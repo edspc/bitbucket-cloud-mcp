@@ -3,7 +3,6 @@ package bitbucket
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -89,19 +88,15 @@ func (c *Client) Webhook(ctx context.Context, repo, id string, before *Repositor
 func (c *Client) CreateWebhook(ctx context.Context, repo string, before Repository, write WebhookWrite, recheck bool) (Webhook, error) {
 	checkCtx, cancel := repositoryCheckContext(ctx)
 	defer cancel()
-	if err := c.checkWebhookRepositorySlug(repo); err != nil {
+	if err := c.checkRepositoryLookupSlug(repo); err != nil {
 		return Webhook{}, err
 	}
-	if err := c.checkWebhookRepository(repo, before); err != nil {
+	if err := c.checkRepositoryLookup(repo, before); err != nil {
 		return Webhook{}, err
 	}
 	if recheck {
-		current, err := c.webhookRepository(checkCtx, repo)
-		if err != nil {
+		if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
 			return Webhook{}, err
-		}
-		if current.UUID != before.UUID || current.Project.Key != before.Project.Key || current.Project.UUID != before.Project.UUID {
-			return Webhook{}, errors.New("repository identity or project changed; call the tool again")
 		}
 	}
 	if err := checkCtx.Err(); err != nil {

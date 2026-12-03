@@ -57,6 +57,44 @@ func TestGetFileChunksPinCommitAndPreserveUTF8(t *testing.T) {
 	}
 }
 
+func TestGetFileContinuationRevalidatesCachedBytes(t *testing.T) {
+	const etag = `"file-version"`
+	var requests []string
+	content := strings.Repeat("x", 2*sourceChunkBytes+2)
+	upstream := browseHandler(t, &requests, content)
+	continuations := 0
+	cs := connectUUID(t, Policy{}, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			continuations++
+			if r.Header.Get("If-None-Match") != etag || r.URL.RawQuery != "" {
+				t.Error("continuation did not revalidate the raw file")
+			}
+			if continuations == 1 {
+				w.WriteHeader(http.StatusNotModified)
+			} else {
+				w.WriteHeader(http.StatusForbidden)
+			}
+			return
+		}
+		w.Header().Set("ETag", etag)
+		upstream(w, r)
+	})
+	args := map[string]any{"repo": "repo-a", "revision": testPipelineCommit, "path": "file"}
+	first := decodeResult[getFileResult](t, mustCall(t, cs, "get_file", args))
+	args["offset"] = first.NextOffset
+	second := decodeResult[getFileResult](t, mustCall(t, cs, "get_file", args))
+	if second.Content != content[sourceChunkBytes:2*sourceChunkBytes] || second.Size != len(content) || second.NextOffset != 2*sourceChunkBytes {
+		t.Fatal("conditional response did not return the next chunk")
+	}
+	args["offset"] = second.NextOffset
+	if out, failed := call(t, cs, "get_file", args); !failed || !strings.Contains(out, "403") {
+		t.Fatalf("cached content was served without access: %s", out)
+	}
+	if len(requests) != 2 || continuations != 2 {
+		t.Fatalf("initial requests = %d, conditional GETs = %d", len(requests), continuations)
+	}
+}
+
 func TestGetFileRejectsBinaryAndBadOffset(t *testing.T) {
 	for _, text := range []string{"nul\x00text", "bad\xfftext", "Ж"} {
 		var requests []string

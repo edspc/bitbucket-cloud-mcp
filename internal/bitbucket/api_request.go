@@ -25,23 +25,28 @@ type APIRequest struct {
 	Method string              `json:"method" jsonschema:"uppercase HTTP method: GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE"`
 	Path   string              `json:"path" jsonschema:"path relative to the 2.0 API, starting with /; may include query parameters; no absolute URLs"`
 	Query  map[string][]string `json:"query,omitempty" jsonschema:"additional query parameters; each value is an array, preserving repeated parameters"`
-	Body   any                 `json:"body,omitempty" jsonschema:"optional non-secret JSON body, at most 64 KiB; no body for GET, HEAD or OPTIONS"`
+	Body   any                 `json:"body,omitempty" jsonschema:"optional JSON body, at most 64 KiB; use declared $secret placeholders for secrets; no body for GET, HEAD or OPTIONS"`
 }
 
 type APIResponse struct {
-	Status      int    `json:"status"`
-	ContentType string `json:"content_type,omitempty"`
-	Body        any    `json:"body,omitempty"`
-	Text        string `json:"text,omitempty"`
+	Status           int    `json:"status"`
+	ContentType      string `json:"content_type,omitempty"`
+	Body             any    `json:"body,omitempty"`
+	Text             string `json:"text,omitempty"`
+	ResponseWithheld bool   `json:"response_withheld,omitempty" jsonschema:"true when the upstream response was withheld because the request included secrets"`
 }
 
 // ValidateAPIRequest runs before confirmation, without contacting Bitbucket.
-func (c *Client) ValidateAPIRequest(in APIRequest) error {
-	_, _, err := c.prepareAPIRequest(in)
+func (c *Client) ValidateAPIRequest(in APIRequest, placeholders ...string) error {
+	values := make(map[string]string, len(placeholders))
+	for _, name := range placeholders {
+		values[name] = ""
+	}
+	_, _, err := c.prepareAPIRequest(in, values)
 	return err
 }
 
-func (c *Client) prepareAPIRequest(in APIRequest) (*url.URL, []byte, error) {
+func (c *Client) prepareAPIRequest(in APIRequest, secrets map[string]string) (*url.URL, []byte, error) {
 	if c.allowedProjects != nil || c.allowedRepos != nil {
 		return nil, nil, errors.New("API proxy is unavailable with repository or project restrictions")
 	}
@@ -91,9 +96,6 @@ func (c *Client) prepareAPIRequest(in APIRequest) (*url.URL, []byte, error) {
 		}
 	}
 	u.RawQuery = query.Encode()
-	if sensitiveAPIBody(in.Body) {
-		return nil, nil, errors.New("secrets must not be supplied as tool arguments; use dedicated tools with browser secret entry")
-	}
 	var body []byte
 	if in.Body != nil {
 		if in.Method == http.MethodGet || in.Method == http.MethodHead || in.Method == http.MethodOptions {
@@ -103,6 +105,15 @@ func (c *Client) prepareAPIRequest(in APIRequest) (*url.URL, []byte, error) {
 		if err != nil {
 			return nil, nil, errors.New("body must be valid JSON")
 		}
+		if len(body)+len(u.String()) > maxAPIRequestBytes {
+			return nil, nil, errors.New("API request must be at most 64 KiB")
+		}
+		body, err = prepareAPIRequestBody(body, secrets)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if len(secrets) != 0 {
+		return nil, nil, errors.New("declared secrets require placeholders in the API body")
 	}
 	if len(body)+len(u.String()) > maxAPIRequestBytes {
 		return nil, nil, errors.New("API request must be at most 64 KiB")
@@ -115,7 +126,13 @@ func (c *Client) prepareAPIRequest(in APIRequest) (*url.URL, []byte, error) {
 
 // DoAPIRequest never follows redirects or pagination, and bounds both sides of the request.
 func (c *Client) DoAPIRequest(ctx context.Context, in APIRequest) (APIResponse, error) {
-	u, body, err := c.prepareAPIRequest(in)
+	return c.DoAPIRequestWithSecrets(ctx, in, nil)
+}
+
+// DoAPIRequestWithSecrets substitutes browser-supplied values only into JSON
+// placeholders. The upstream response can echo or transform those values.
+func (c *Client) DoAPIRequestWithSecrets(ctx context.Context, in APIRequest, secrets map[string]string) (APIResponse, error) {
+	u, body, err := c.prepareAPIRequest(in, secrets)
 	if err != nil {
 		return APIResponse{}, err
 	}
@@ -151,9 +168,15 @@ func (c *Client) DoAPIRequest(ctx context.Context, in APIRequest) (APIResponse, 
 	defer func() { _ = resp.Body.Close() }()
 	webhook := isWebhookAPIPath(u.Path)
 	if resp.StatusCode >= 300 {
+		if len(secrets) != 0 {
+			return APIResponse{}, &APIError{Method: in.Method, Path: u.Path, Status: resp.StatusCode, detailsWithheld: true}
+		}
 		err := newAPIError(in.Method, u.Path, resp)
 		err.Message = c.redactAPICredentials(err.Message)
 		return APIResponse{}, err
+	}
+	if len(secrets) != 0 {
+		return APIResponse{Status: resp.StatusCode, ResponseWithheld: true}, nil
 	}
 	out := APIResponse{Status: resp.StatusCode, ContentType: c.redactAPICredentials(resp.Header.Get("Content-Type"))}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
@@ -188,27 +211,6 @@ func (c *Client) DoAPIRequest(ctx context.Context, in APIRequest) (APIResponse, 
 func sensitiveAPIField(name string) bool {
 	name = strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(name))
 	return strings.Contains(name, "token") || strings.Contains(name, "password") || strings.Contains(name, "secret") || strings.Contains(name, "privatekey") || name == "authorization" || name == "cookie" || name == "credentials"
-}
-
-func sensitiveAPIBody(value any) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		if v["secured"] == true && v["value"] != nil {
-			return true
-		}
-		for key, child := range v {
-			if sensitiveAPIField(key) || sensitiveAPIBody(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range v {
-			if sensitiveAPIBody(child) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (c *Client) redactAPIValue(value any, webhook bool) any {

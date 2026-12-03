@@ -58,6 +58,7 @@ type APIError struct {
 	retrySource       string
 	requestsPerHour   int
 	rateLimitResource string
+	detailsWithheld   bool
 }
 
 func (e *APIError) Error() string {
@@ -67,6 +68,8 @@ func (e *APIError) Error() string {
 	}
 	if e.Status == http.StatusTooManyRequests {
 		msg = strings.TrimSuffix(msg, ".") + ". " + e.rateLimitAdvice()
+	} else if e.detailsWithheld {
+		msg = strings.TrimSuffix(msg, ".") + ". Upstream details were withheld for this secret-bearing request."
 	}
 	return fmt.Sprintf("bitbucket %s %s: %d: %s", e.Method, e.Path, e.Status, msg)
 }

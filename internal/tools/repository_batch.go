@@ -148,7 +148,7 @@ func (t *tools) prepareRepositoryPlan(ctx context.Context, repos []string, actio
 	var firstCheckedLast bool
 	if createOnly {
 		var err error
-		targets, firstCheckedLast, err = t.bb.WebhookRepositories(ctx, repos)
+		targets, firstCheckedLast, err = t.bb.LookupRepositories(ctx, repos)
 		if err != nil {
 			return repositoryPlan{}, err
 		}

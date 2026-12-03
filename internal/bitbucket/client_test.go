@@ -144,7 +144,7 @@ func TestCheckTokenAccess(t *testing.T) {
 			t.Run(fmt.Sprintf("%v %d", tc.permissions, status), func(t *testing.T) {
 				c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/2.0/repositories/ws/repo-a" && r.URL.Query().Has("fields") {
-						_, _ = fmt.Fprintf(w, `{"uuid": %q}`, testRepoUUID)
+						_, _ = fmt.Fprintf(w, `{"uuid":%q,"slug":"repo-a"}`, testRepoUUID)
 						return
 					}
 					if got := r.Header.Get("Authorization"); got != "Bearer repo-token" {

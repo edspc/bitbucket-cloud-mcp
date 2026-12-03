@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: false
       # The GoReleaser and bump steps below stand in for those of release.yml, and the GoReleaser
       # hook runs the bump action's command, so a change to one of them must reach the others:
       # otherwise this check would pass while testing something other than what releases.

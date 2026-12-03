@@ -142,12 +142,18 @@ func (t *tools) addSchedule(ctx context.Context, req *mcp.CallToolRequest, in ad
 	}
 	// Never hold a mutation lock while waiting for the browser. On retry, the list below must
 	// be read after approval and kept together with the create to prevent duplicate schedules.
-	t.scheduleMu.Lock()
-	defer t.scheduleMu.Unlock()
-	if err = ctx.Err(); err != nil {
+	checkCtx := ctx
+	if page != nil {
+		var cancel context.CancelFunc
+		checkCtx, cancel = context.WithDeadline(ctx, page.page.info.Until)
+		defer cancel()
+	}
+	unlock, err := t.lockRepositoryMutation(checkCtx, in.Repo)
+	if err != nil {
 		return nil, scheduleResult{}, err
 	}
-	schedules, err := t.bb.ListSchedules(ctx, in.Repo)
+	defer unlock()
+	schedules, err := t.bb.ListSchedules(checkCtx, in.Repo)
 	if err != nil {
 		return nil, scheduleResult{}, err
 	}
@@ -212,10 +218,13 @@ func (t *tools) deleteSchedule(ctx context.Context, req *mcp.CallToolRequest, in
 	}
 	// The browser wait may have taken minutes: the schedule is read and checked again, so a
 	// schedule edited meanwhile, to another branch for one, is not deleted on the old approval.
-	t.scheduleMu.Lock()
-	defer t.scheduleMu.Unlock()
 	checkCtx, cancel := context.WithDeadline(ctx, page.page.info.Until)
 	defer cancel()
+	unlock, err := t.lockRepositoryMutation(checkCtx, in.Repo)
+	if err != nil {
+		return nil, scheduleResult{}, err
+	}
+	defer unlock()
 	if s, err = t.scheduleToDelete(checkCtx, in); err != nil {
 		return nil, scheduleResult{}, err
 	}

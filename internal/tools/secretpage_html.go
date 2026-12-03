@@ -151,7 +151,11 @@ footer p { margin: 0; }
     {{range $i, $f := .Fields}}
     <label class="field" for="f{{$i}}">{{$f.Label}}</label>
     {{with $f.Hint}}<p class="hint">{{.}}</p>{{end}}
+    {{if $f.Multiline}}
+    <textarea class="secret" id="f{{$i}}" name="{{$f.Name}}" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if eq $i 0}} autofocus{{end}}></textarea>
+    {{else}}
     <input class="secret" type="text" id="f{{$i}}" name="{{$f.Name}}" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if eq $i 0}} autofocus{{end}}>
+    {{end}}
     {{end}}
     <label><input type="checkbox" name="approval.action" value="confirm" required> I approve this exact operation.</label>
     <div class="actions">
@@ -165,7 +169,7 @@ footer p { margin: 0; }
 {{end}}
 <footer>
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-  <p>{{.Outcome}} What you enter goes straight from this page to the MCP server on this computer and never passes through the MCP client or the model. Spaces around each value are removed. This page is open until {{.Until.Format "15:04"}}.</p>
+  <p>{{.Outcome}} What you enter goes straight from this page to the MCP server on this computer and never passes through the MCP client or the model. This page is open until {{.Until.Format "15:04"}}.</p>
 </footer>
 </main>
 </body>

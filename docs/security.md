@@ -22,7 +22,9 @@ The server opens a one-time page on `127.0.0.1` with a random port and
 unguessable path. The page shows the workspace, operation and arguments.
 Review them, enter any requested secrets, and submit the approval checkbox.
 The browser sends tokens, signing secrets and secured variable values directly
-to the server. Leading and trailing whitespace is trimmed.
+to the server. Dedicated token and variable fields trim surrounding
+whitespace. API proxy secret fields preserve spaces and normalize line
+breaks to LF.
 
 By default the MCP client opens the page using URL elicitation, which requires
 MCP 2025-11-25 or later. Opening the page or accepting the MCP prompt only
@@ -44,7 +46,7 @@ expiration so a stale tab still reaches this server. The server allows up to
 ### What approval binds
 
 Before a write, the server rechecks the relevant destination and access.
-A pipeline run binds the full commit SHA. The approval shows plain variable
+A pipeline run binds the repository UUID and full commit SHA. The approval shows plain variable
 values and the names of secured variables. A schedule authorizes future runs of
 a branch whose head can move. Variable approvals bind the resolved deployment
 UUID and, when replacing a variable, its UUID and secured flag. Token links

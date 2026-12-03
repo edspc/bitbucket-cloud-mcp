@@ -64,38 +64,71 @@ func (c *Client) sourceMetadata(ctx context.Context, repo, commit, path string) 
 	return entry, nil
 }
 
-// SourceFile bounds the download even when metadata understates a file's size.
-func (c *Client) SourceFile(ctx context.Context, repo, commit, path string, maxBytes int) ([]byte, error) {
-	entry, err := c.sourceMetadata(ctx, repo, commit, path)
+type SourceFileContent struct {
+	Data []byte
+	ETag string
+}
+
+// SourceFile revalidates cached bytes on the authorized raw source endpoint.
+// Without a usable validator, it checks metadata and bounds the full download.
+func (c *Client) SourceFile(ctx context.Context, repo, commit, path string, maxBytes int, cached SourceFileContent) (SourceFileContent, error) {
+	checkMetadata := func() error {
+		entry, err := c.sourceMetadata(ctx, repo, commit, path)
+		if err != nil {
+			return err
+		}
+		if entry.Type != "commit_file" {
+			return errors.New("path is not a file; use list_directory for directories")
+		}
+		if entry.Size < 0 || entry.Size > int64(maxBytes) {
+			return fmt.Errorf("file exceeds the %d byte download limit", maxBytes)
+		}
+		return nil
+	}
+	var headers http.Header
+	if cached.ETag != "" {
+		headers = http.Header{"If-None-Match": {cached.ETag}}
+	} else if err := checkMetadata(); err != nil {
+		return SourceFileContent{}, err
+	}
+	sourcePath := c.sourcePath(repo, commit, path)
+	resp, err := c.get(ctx, APIURL+sourcePath, c.basicAuth, headers)
 	if err != nil {
-		return nil, err
-	}
-	if entry.Type != "commit_file" {
-		return nil, errors.New("path is not a file; use list_directory for directories")
-	}
-	if entry.Size < 0 || entry.Size > int64(maxBytes) {
-		return nil, fmt.Errorf("file exceeds the %d byte download limit", maxBytes)
-	}
-	path = c.sourcePath(repo, commit, path)
-	resp, err := c.get(ctx, APIURL+path, c.basicAuth, nil)
-	if err != nil {
-		return nil, fmt.Errorf("reading Bitbucket file: %w", err)
+		return SourceFileContent{}, fmt.Errorf("reading Bitbucket file: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	etag := resp.Header.Get("ETag")
+	if cached.ETag != "" && (resp.StatusCode == http.StatusNotModified && (etag == "" || etag == cached.ETag) ||
+		resp.StatusCode == http.StatusOK && etag == cached.ETag) {
+		return cached, nil
+	}
+	if resp.StatusCode == http.StatusNotModified {
+		return SourceFileContent{}, errors.New("bitbucket returned an unexpected conditional file response")
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, errors.New("file requires a redirect (including Git LFS); external file downloads are not supported")
+		return SourceFileContent{}, errors.New("file requires a redirect (including Git LFS); external file downloads are not supported")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, newAPIError(http.MethodGet, path, resp)
+		return SourceFileContent{}, newAPIError(http.MethodGet, sourcePath, resp)
+	}
+	if cached.ETag != "" {
+		if err := checkMetadata(); err != nil {
+			return SourceFileContent{}, err
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading bounded Bitbucket file: %w", err)
+		return SourceFileContent{}, fmt.Errorf("reading bounded Bitbucket file: %w", err)
 	}
 	if len(data) > maxBytes {
-		return nil, fmt.Errorf("file exceeds the %d byte download limit", maxBytes)
+		return SourceFileContent{}, fmt.Errorf("file exceeds the %d byte download limit", maxBytes)
 	}
-	return data, nil
+	// Only strong validators can establish that the previously validated bytes still match.
+	if len(etag) < 2 || len(etag) > 256 || etag[0] != '"' || etag[len(etag)-1] != '"' ||
+		strings.ContainsFunc(etag[1:len(etag)-1], func(r rune) bool { return r <= ' ' || r == '"' || r == 0x7f }) {
+		etag = ""
+	}
+	return SourceFileContent{Data: data, ETag: etag}, nil
 }
 
 func (c *Client) ListDirectory(ctx context.Context, repo, commit, path string, page, limit int) (Page[SourceEntry], error) {

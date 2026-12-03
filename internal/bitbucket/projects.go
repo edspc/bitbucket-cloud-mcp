@@ -29,11 +29,15 @@ func (c *Client) WithAllowedProjects(projects, repos []string) *Client {
 	return &restricted
 }
 
+func (c *Client) needsProjectLookup(repo string) bool {
+	return c.allowedProjects != nil && !slices.Contains(c.allowedRepos, repo)
+}
+
 // CheckRepositoryProject uses live metadata: a cached membership could authorize a write
 // after a repository has moved to a different project while browser approval was pending.
 // A repository allowed by name needs no metadata, since its project does not matter.
 func (c *Client) CheckRepositoryProject(ctx context.Context, repo string) error {
-	if c.allowedProjects == nil || slices.Contains(c.allowedRepos, repo) {
+	if !c.needsProjectLookup(repo) {
 		return nil
 	}
 	if len(c.allowedProjects) == 0 {

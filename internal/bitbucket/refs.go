@@ -12,17 +12,29 @@ import (
 // the head of the branch or tag, or the given commit, which must be on that ref. The ref is
 // looked up either way, so a ref that does not exist never reaches the approval page. The
 // returned full SHA is sent to Bitbucket even if the ref moves during approval.
-func (c *Client) PipelineCommit(ctx context.Context, repo, refType, refName, commit string) (string, error) {
+func (c *Client) PipelineCommit(ctx context.Context, slug string, repo Repository, refType, refName, commit string) (string, error) {
+	// The caller resolves and authorizes the repository before reading its refs.
+	if !ValidRepositoryUUID(repo.UUID) {
+		return "", fmt.Errorf("bitbucket returned no usable repository UUID")
+	}
 	collection := "branches"
 	if refType == "tag" {
 		collection = "tags"
 	} else if refType != "branch" {
 		return "", fmt.Errorf("unsupported ref type %q", refType)
 	}
+	read := func(path string, out any) error {
+		if c.needsProjectLookup(slug) {
+			if err := c.checkRepositoryIdentity(ctx, slug, repo); err != nil {
+				return err
+			}
+		}
+		return c.sendUnchecked(ctx, http.MethodGet, APIURL+path, c.basicAuth, nil, out)
+	}
 	var ref struct {
 		Target Commit `json:"target"`
 	}
-	if err := c.call(ctx, http.MethodGet, c.repoPath(repo, "refs", collection, refName), nil, &ref); err != nil {
+	if err := read(c.repoPath(repo.UUID, "refs", collection, refName), &ref); err != nil {
 		return "", err
 	}
 	head, err := fullSHA(ref.Target.Hash)
@@ -30,7 +42,7 @@ func (c *Client) PipelineCommit(ctx context.Context, repo, refType, refName, com
 		return head, err
 	}
 	var revision Commit
-	if err = c.call(ctx, http.MethodGet, c.repoPath(repo, "commit", commit), nil, &revision); err != nil {
+	if err = read(c.repoPath(repo.UUID, "commit", commit), &revision); err != nil {
 		return "", err
 	}
 	hash, err := fullSHA(revision.Hash)
@@ -44,7 +56,7 @@ func (c *Client) PipelineCommit(ctx context.Context, repo, refType, refName, com
 	var page struct {
 		Values []Commit `json:"values"`
 	}
-	if err = c.call(ctx, http.MethodGet, c.repoPath(repo, "commits")+"?"+q.Encode(), nil, &page); err != nil {
+	if err = read(c.repoPath(repo.UUID, "commits")+"?"+q.Encode(), &page); err != nil {
 		return "", err
 	}
 	if len(page.Values) > 0 {

@@ -11,20 +11,9 @@ import (
 	"strings"
 )
 
-const webhookTargetFields = "uuid,slug,project.key,project.uuid"
-
-func (c *Client) checkWebhookRepositorySlug(repo string) error {
-	if !ValidRepositorySlug(repo) {
-		return errors.New("repo must be a repository slug, without path segments")
-	}
-	if len(c.allowedProjects) == 0 && (c.allowedProjects != nil || c.allowedRepos != nil) && !slices.Contains(c.allowedRepos, repo) {
-		return errors.New("repository is not allowed by the server policy")
-	}
-	return nil
-}
-
-func (c *Client) checkWebhookRepository(repo string, target Repository) error {
-	if !strings.EqualFold(target.Slug, repo) || !ValidRepositoryUUID(target.UUID) {
+func (c *Client) checkRepositoryLookup(repo string, target Repository) error {
+	if !strings.EqualFold(target.Slug, repo) || !ValidRepositoryUUID(target.UUID) ||
+		target.FullName != "" && !strings.EqualFold(target.FullName, c.cfg.Workspace+"/"+repo) {
 		return errors.New("bitbucket returned no matching repository identity")
 	}
 	if !c.allowsRepositoryProject(repo, target.Project.Key, target.Project.UUID) {
@@ -33,29 +22,23 @@ func (c *Client) checkWebhookRepository(repo string, target Repository) error {
 	return nil
 }
 
-func (c *Client) webhookRepository(ctx context.Context, repo string) (Repository, error) {
-	if err := c.checkWebhookRepositorySlug(repo); err != nil {
+func (c *Client) RepositoryIdentity(ctx context.Context, repo string) (Repository, error) {
+	target, err := c.lookupRepository(ctx, repo, "uuid,slug,project.key,project.uuid")
+	if err != nil {
 		return Repository{}, err
 	}
-	// This response supplies both the authorization metadata and the UUID.
-	// No other repository fields are needed for creation.
-	var target Repository
-	path := c.repoPath(repo) + "?fields=" + webhookTargetFields
-	if err := c.sendUnchecked(ctx, http.MethodGet, APIURL+path, c.basicAuth, nil, &target); err != nil {
-		return Repository{}, err
-	}
-	if err := c.checkWebhookRepository(repo, target); err != nil {
+	if err := c.checkRepositoryLookup(repo, target); err != nil {
 		return Repository{}, err
 	}
 	return target, nil
 }
 
-// WebhookRepositories resolves and authorizes every target before any write.
+// LookupRepositories resolves and authorizes every requested repository.
 // The boolean reports whether the last API lookup covered the first target.
-func (c *Client) WebhookRepositories(ctx context.Context, repos []string) ([]Repository, bool, error) {
+func (c *Client) LookupRepositories(ctx context.Context, repos []string) ([]Repository, bool, error) {
 	targets := make([]Repository, len(repos))
 	for _, repo := range repos {
-		if err := c.checkWebhookRepositorySlug(repo); err != nil {
+		if err := c.checkRepositoryLookupSlug(repo); err != nil {
 			return nil, false, fmt.Errorf("repository %q: %w", repo, err)
 		}
 	}
@@ -66,7 +49,7 @@ func (c *Client) WebhookRepositories(ctx context.Context, repos []string) ([]Rep
 		end := min(start+50, len(repos))
 		chunk := repos[start:end]
 		if len(chunk) > 1 && !slices.ContainsFunc(chunk, func(repo string) bool { return len(repo) > 62 }) {
-			onePage, err := c.listWebhookRepositories(ctx, chunk, targets[start:end])
+			onePage, err := c.listRequestedRepositories(ctx, chunk, targets[start:end])
 			if err == nil {
 				firstCheckedLast = onePage && len(chunk) == len(repos)
 				continue
@@ -79,7 +62,7 @@ func (c *Client) WebhookRepositories(ctx context.Context, repos []string) ([]Rep
 			}
 		}
 		for i, repo := range chunk {
-			target, err := c.webhookRepository(ctx, repo)
+			target, err := c.RepositoryIdentity(ctx, repo)
 			if err != nil {
 				return nil, false, fmt.Errorf("repository %q: %w", repo, err)
 			}
@@ -89,7 +72,7 @@ func (c *Client) WebhookRepositories(ctx context.Context, repos []string) ([]Rep
 	return targets, firstCheckedLast, nil
 }
 
-func (c *Client) listWebhookRepositories(ctx context.Context, repos []string, targets []Repository) (bool, error) {
+func (c *Client) listRequestedRepositories(ctx context.Context, repos []string, targets []Repository) (bool, error) {
 	requested := make(map[string]int, len(repos))
 	slugs := make([]string, len(repos))
 	for i, repo := range repos {
@@ -99,7 +82,7 @@ func (c *Client) listWebhookRepositories(ctx context.Context, repos []string, ta
 	filter, _ := (RepositoryFilter{Slugs: slugs}).query()
 	query := url.Values{
 		"q": {filter}, "sort": {"slug"}, "pagelen": {strconv.Itoa(len(slugs))},
-		"fields": {"next,values.uuid,values.slug,values.project.key,values.project.uuid"},
+		"fields": {"next,values.uuid,values.slug,values.full_name,values.project.key,values.project.uuid"},
 	}
 	remaining := len(repos)
 	for page := 1; page <= maxCollectionPages; page++ {
@@ -112,9 +95,9 @@ func (c *Client) listWebhookRepositories(ctx context.Context, repos []string, ta
 		for _, target := range result.Values {
 			i, ok := requested[strings.ToLower(target.Slug)]
 			if !ok || targets[i].UUID != "" {
-				return false, errors.New("bitbucket returned an unexpected or duplicate repository in the webhook preflight")
+				return false, errors.New("bitbucket returned an unexpected or duplicate repository in the lookup")
 			}
-			if err := c.checkWebhookRepository(repos[i], target); err != nil {
+			if err := c.checkRepositoryLookup(repos[i], target); err != nil {
 				return false, fmt.Errorf("repository %q: %w", repos[i], err)
 			}
 			targets[i] = target
@@ -129,8 +112,8 @@ func (c *Client) listWebhookRepositories(ctx context.Context, repos []string, ta
 	}
 	for i, target := range targets {
 		if target.UUID == "" {
-			return false, fmt.Errorf("repository %q was not returned by the Bitbucket webhook preflight", repos[i])
+			return false, fmt.Errorf("repository %q was not returned by the Bitbucket lookup", repos[i])
 		}
 	}
-	return false, errors.New("bitbucket returned an incomplete webhook preflight")
+	return false, errors.New("bitbucket returned an incomplete repository lookup")
 }

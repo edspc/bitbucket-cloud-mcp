@@ -73,10 +73,13 @@ func (t *tools) manageDeployment(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, manageDeploymentResult{Status: "cancelled"}, nil
 	}
 	// Keep the duplicate check and creation together, after the browser wait.
-	t.scheduleMu.Lock()
-	defer t.scheduleMu.Unlock()
 	checkCtx, cancel := context.WithDeadline(ctx, page.page.info.Until)
 	defer cancel()
+	unlock, err := t.lockRepositoryMutation(checkCtx, in.Repo)
+	if err != nil {
+		return nil, manageDeploymentResult{}, err
+	}
+	defer unlock()
 	envs, err := t.bb.ListEnvironments(checkCtx, in.Repo)
 	if err != nil {
 		return nil, manageDeploymentResult{}, err

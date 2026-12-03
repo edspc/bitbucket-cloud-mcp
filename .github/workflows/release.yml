@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: 'Version part to increase; the parts after it reset to 0'
+        description: 'Version part to increase for a branch release. Dispatch on an existing tag to retry publication.'
         required: true
         type: choice
         options:
@@ -22,7 +22,6 @@ concurrency:
 
 jobs:
   security:
-    if: github.ref_type == 'branch'
     permissions:
       contents: read
     uses: ./.github/workflows/security.yml
@@ -30,7 +29,6 @@ jobs:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
   release:
     needs: security
-    if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -43,34 +41,48 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: Verify the tag for publication retry
+        if: github.ref_type == 'tag'
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+            [[ "$(git rev-parse "$GITHUB_REF^{commit}")" != "$(git rev-parse HEAD)" ]] ||
+            ! grep -Fxq "const version = \"${GITHUB_REF_NAME#v}\"" cmd/server/cli.go; then
+            echo 'The release tag must match the version in the checked-out commit.' >&2
+            exit 1
+          fi
       - name: Raise version
         id: version
+        if: github.ref_type == 'branch'
         uses: edspc/go-release-actions/bump@14f3e2c0b2fa2023d2ac52a8d72cd760cf53c96c
         with:
           part: ${{ inputs.bump }}
           file: cmd/server/cli.go
           replace: docs/cli.md
-      - name: Check version is new
+      - name: Check the release destination
         env:
-          RELEASE_BUMP: ${{ inputs.bump }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.version.outputs.version) }}
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          if git show-ref --verify --quiet "refs/tags/v$RELEASE_VERSION"; then
+          if [[ "$GITHUB_REF_TYPE" == branch ]] && git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             echo 'The release tag already exists.' >&2
             exit 1
           fi
-          mkdir -p .scratch
-          gh api "repos/$GH_REPO/releases" --paginate --jq '.[].tag_name' > .scratch/release-tags
-          if grep -Fx "v$RELEASE_VERSION" .scratch/release-tags; then
-            echo 'The release already exists.' >&2
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp)
+          conflict=$(jq -r --arg tag "$RELEASE_TAG" --arg ref "$GITHUB_REF_TYPE" '
+            any(.[][];
+              (.tag_name == $tag or .name == $tag) and
+              ($ref == "branch" or .draft != true or .tag_name != $tag or .name != $tag))
+          ' <<< "$releases")
+          if [[ "$conflict" == true ]]; then
+            echo 'A published release or a conflicting draft already exists.' >&2
             exit 1
           fi
-          echo "Releasing v$RELEASE_VERSION ($RELEASE_BUMP)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Publishing $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Test
         run: make test
       - name: Commit version and tag locally
+        if: github.ref_type == 'branch'
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -80,6 +92,7 @@ jobs:
           git commit -m "Release v$RELEASE_VERSION"
           git tag -a "v$RELEASE_VERSION" -m "Release v$RELEASE_VERSION"
       - name: Push version commit and tag
+        if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -95,3 +108,4 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.version.outputs.version) }}

@@ -132,9 +132,14 @@ func (c *Client) PipelineSSHPublicKey(ctx context.Context, repo string) (string,
 // pipelinesPath is the pipelines collection; it ends with a slash as in Bitbucket's examples.
 func (c *Client) pipelinesPath(repo string) string { return c.repoPath(repo, "pipelines") + "/" }
 
-func (c *Client) RunPipeline(ctx context.Context, repo string, r RunRequest) (Pipeline, error) {
+func (c *Client) RunPipeline(ctx context.Context, repo string, before Repository, r RunRequest) (Pipeline, error) {
+	checkCtx, cancel := repositoryCheckContext(ctx)
+	defer cancel()
+	if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
+		return Pipeline{}, err
+	}
 	var p Pipeline
-	err := c.call(ctx, http.MethodPost, c.pipelinesPath(repo), r, &p)
+	err := c.sendUnchecked(ctx, http.MethodPost, APIURL+c.pipelinesPath(before.UUID), c.basicAuth, r, &p)
 	return p, err
 }
 

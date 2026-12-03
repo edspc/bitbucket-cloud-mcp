@@ -27,9 +27,9 @@ func TestSourceFilePinsEscapesAndReadsRawText(t *testing.T) {
 	if err != nil || sha != testHead {
 		t.Fatalf("revision = %s, %v", sha, err)
 	}
-	data, err := c.SourceFile(t.Context(), "repo-a", sha, "dir/a #?.txt", 100)
-	if err != nil || string(data) != "hello\n" {
-		t.Fatalf("file = %q, %v", data, err)
+	file, err := c.SourceFile(t.Context(), "repo-a", sha, "dir/a #?.txt", 100, SourceFileContent{})
+	if err != nil || string(file.Data) != "hello\n" {
+		t.Fatalf("file = %q, %v", file.Data, err)
 	}
 	want := []string{
 		"/2.0/repositories/ws/repo-a/commit/release%2Fnext?",
@@ -67,7 +67,7 @@ func TestSourceFileRejectsWrongTypeOversizeRedirectAndAPIErrors(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = fmt.Fprint(w, tc.body)
 			})
-			_, err := c.SourceFile(t.Context(), "repo-a", testHead, "file", 100)
+			_, err := c.SourceFile(t.Context(), "repo-a", testHead, "file", 100, SourceFileContent{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "signed") {
 				t.Fatalf("error = %v", err)
 			}

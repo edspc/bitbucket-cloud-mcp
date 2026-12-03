@@ -29,6 +29,7 @@ type watchPipelineInput struct {
 	pipelineRef
 	TimeoutSeconds      int    `json:"timeout_seconds,omitempty" jsonschema:"how long to wait for the pipeline to finish; 600 when omitted, at most 3600"`
 	PollIntervalSeconds int    `json:"poll_interval_seconds,omitempty" jsonschema:"base polling interval for this call in seconds; 30 when omitted or zero, otherwise 1 to 60. Doubled with project restrictions and increased for additional log requests; shorter intervals consume API rate limits faster"`
+	StatusOnly          bool   `json:"status_only,omitempty" jsonschema:"follow run status without fetching steps unless the run pauses for a manual action; cannot be combined with stream_logs"`
 	StreamLogs          bool   `json:"stream_logs,omitempty" jsonschema:"stream new log lines through progress notifications; requires a client progress token. False by default"`
 	Step                string `json:"step,omitempty" jsonschema:"with stream_logs, follow only this step UUID or unique step name; otherwise all started steps"`
 }
@@ -47,6 +48,9 @@ type watchPipelineResult struct {
 func (t *tools) watchPipeline(ctx context.Context, req *mcp.CallToolRequest, in watchPipelineInput) (*mcp.CallToolResult, watchPipelineResult, error) {
 	if err := in.validate(); err != nil {
 		return nil, watchPipelineResult{}, err
+	}
+	if in.StatusOnly && in.StreamLogs {
+		return nil, watchPipelineResult{}, errors.New("status_only cannot be combined with stream_logs")
 	}
 	token := req.Params.GetProgressToken()
 	if in.StreamLogs && (token == nil || req.Session == nil) {
@@ -96,7 +100,7 @@ func (t *tools) watchPipeline(ctx context.Context, req *mcp.CallToolRequest, in 
 	for poll := 1; ; poll++ {
 		var p bitbucket.Pipeline
 		var view pipelineView
-		if p, view, err = t.pipelineStatus(watchCtx, in.Repo, in.Pipeline); err != nil {
+		if p, view, err = t.pipelineStatus(watchCtx, in.Repo, in.Pipeline, in.StatusOnly); err != nil {
 			if ctx.Err() != nil {
 				return nil, watchPipelineResult{}, ctx.Err()
 			}

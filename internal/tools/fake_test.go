@@ -567,7 +567,14 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 		if err := json.Unmarshal(body, &req); err != nil {
 			t.Errorf("decoding run request: %v", err)
 		}
-		p := f.addRunLocked(r.PathValue("repo"), bitbucket.State{Name: "PENDING"}, req.Target, nil)
+		slug := r.PathValue("repo")
+		for name, id := range f.repoUUIDs {
+			if slug == id {
+				slug = name
+				break
+			}
+		}
+		p := f.addRunLocked(slug, bitbucket.State{Name: "PENDING"}, req.Target, nil)
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, p)
 	})

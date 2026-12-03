@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,38 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestRepositoryMutationWaitIsScopedAndCancelable(t *testing.T) {
+	server := &tools{}
+	unlock, err := server.lockRepositoryMutation(t.Context(), "repo-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	defer func() {
+		if held {
+			unlock()
+		}
+	}()
+	deadline, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	independentUnlock, err := server.lockRepositoryMutation(deadline, "repo-b")
+	if err != nil {
+		t.Fatalf("unrelated repository waited for the other mutation: %v", err)
+	}
+	independentUnlock()
+	if release, err := server.lockRepositoryMutation(deadline, "Repo-A"); !errors.Is(err, context.DeadlineExceeded) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("same repository should time out: %v", err)
+	}
+	unlock()
+	held = false
+	if len(server.repoMutations) != 0 {
+		t.Fatal("idle repository lock was retained")
+	}
+}
 
 func TestConcurrentApprovalsCreateOnlyOneSchedule(t *testing.T) {
 	f := newFake()

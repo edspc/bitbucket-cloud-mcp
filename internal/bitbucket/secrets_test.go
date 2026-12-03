@@ -16,7 +16,7 @@ func TestSecretRequestsWithholdAPIErrorDetails(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", operation, status), func(t *testing.T) {
 				c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Query().Has("fields") {
-						_, _ = fmt.Fprintf(w, `{"uuid":%q}`, testRepoUUID)
+						_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q}`, testRepoUUID)
 						return
 					}
 					w.Header().Set("Retry-After", "60")
@@ -63,7 +63,7 @@ func secretOperation(c *Client, operation string) error {
 	case "update":
 		return c.UpdateVariable(ctx, VariableScope{Repo: "repo-a"}, v)
 	case "run":
-		_, err := c.RunPipeline(ctx, "repo-a", RunRequest{Target: RefTarget("branch", "main", ""), Variables: []Variable{v}})
+		_, err := c.RunPipeline(ctx, "repo-a", Repository{UUID: testRepoUUID}, RunRequest{Target: RefTarget("branch", "main", ""), Variables: []Variable{v}})
 		return err
 	default:
 		return c.CheckTokenAccess(ctx, "repo-a", Repository{UUID: testRepoUUID}, "secret-marker", []string{"repository"})
@@ -74,7 +74,7 @@ func TestSecretRequestsWithholdTransportErrors(t *testing.T) {
 	for _, operation := range []string{"create", "update", "run", "probe"} {
 		c := New(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Query().Has("fields") {
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"uuid":%q}`, testRepoUUID)))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"slug":"repo-a","uuid":%q}`, testRepoUUID)))}, nil
 			}
 			return nil, errors.New("transport reflected secret-marker")
 		})}, Config{Workspace: "ws", Email: testEmail, Token: testToken})
@@ -96,6 +96,10 @@ func TestSecretRequestRetainsCancellation(t *testing.T) {
 
 func TestSecretRunWithholdsResponseDecodingErrors(t *testing.T) {
 	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q}`, testRepoUUID)
+			return
+		}
 		_, _ = io.WriteString(w, `{"build_number":"secret-marker"}`)
 	})
 	if err := secretOperation(c, "run"); err == nil || strings.Contains(err.Error(), "secret-marker") {

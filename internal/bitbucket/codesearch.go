@@ -120,7 +120,8 @@ func (c *Client) SearchCode(ctx context.Context, repo string, in CodeSearchReque
 		return CodeSearchResult{}, err
 	}
 	// Reject a wider response rather than returning unrelated code or metadata.
-	checked := make(map[string]bool)
+	toCheck := make(map[string]bool)
+	var projectRepos []string
 	for _, f := range out.MatchedFiles {
 		u, err := url.Parse(f.URL)
 		parts := []string(nil)
@@ -134,12 +135,22 @@ func (c *Client) SearchCode(ctx context.Context, repo string, in CodeSearchReque
 		if !ValidRepositorySlug(slug) || scope != nil && !slices.Contains(scope, slug) {
 			return CodeSearchResult{}, errors.New("code search returned a repository outside the server policy")
 		}
-		if !checked[slug] {
-			// Project membership may change while the search is in flight.
-			if err := c.CheckRepositoryProject(ctx, slug); err != nil {
-				return CodeSearchResult{}, err
-			}
-			checked[slug] = true
+		if c.needsProjectLookup(slug) && !toCheck[slug] {
+			toCheck[slug] = true
+			projectRepos = append(projectRepos, slug)
+		}
+	}
+	// Membership may change during the search. Check it from a new response
+	// before releasing any results, grouping lookups for distinct repositories.
+	switch len(projectRepos) {
+	case 0:
+	case 1:
+		if err := c.CheckRepositoryProject(ctx, projectRepos[0]); err != nil {
+			return CodeSearchResult{}, err
+		}
+	default:
+		if _, _, err := c.LookupRepositories(ctx, projectRepos); err != nil {
+			return CodeSearchResult{}, err
 		}
 	}
 	if c.allowedProjects != nil || c.allowedRepos != nil {

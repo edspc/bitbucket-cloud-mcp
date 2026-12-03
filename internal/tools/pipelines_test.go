@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func (f *fakeBitbucket) runBodyList() []string {
@@ -31,6 +33,36 @@ func TestRunPipelineOnBranch(t *testing.T) {
 	want := `{"target":{"type":"pipeline_ref_target","ref_type":"branch","ref_name":"main","commit":{"type":"commit","hash":"` + testPipelineCommit + `"}}}`
 	if got := f.runBodyList(); len(got) != 1 || got[0] != want {
 		t.Fatalf("run requests = %v", got)
+	}
+	if got := f.mutationList(); !slices.Equal(got, []string{"POST /2.0/repositories/ws/" + fakeSourceUUID + "/pipelines/"}) {
+		t.Fatalf("pipeline write was not pinned to the repository UUID: %v", got)
+	}
+}
+
+func TestRunPipelineRejectsRepositoryChangedDuringApproval(t *testing.T) {
+	f := newFake()
+	cs := connectRetryingItself(t, f)
+	args := map[string]any{"repo": "repo-a", "branch": "main", "custom": "deploy", "secret_variables": []string{"TOKEN"}}
+	first, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "run_pipeline", Arguments: args})
+	if err != nil || first.IsError {
+		t.Fatalf("initial approval: %+v, %v", first, err)
+	}
+	pageURL := first.InputRequests[secretsInputID].(*mcp.ElicitParams).URL
+	if status := f.pages.submit(pageURL, url.Values{"TOKEN": {"test-value"}}); status != http.StatusSeeOther {
+		t.Fatal(status)
+	}
+	if shown := f.pages.openedPage(); !strings.Contains(shown, fakeSourceUUID) {
+		t.Fatal("approval did not identify the repository")
+	}
+	f.mu.Lock()
+	f.repoUUIDs["repo-a"] = fakeTargetUUID
+	f.mu.Unlock()
+	result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "run_pipeline", Arguments: args, RequestState: first.RequestState,
+		InputResponses: mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}},
+	})
+	if err != nil || !result.IsError || len(f.runBodyList()) != 0 {
+		t.Fatalf("accepted approval for a different repository: %+v, %v", result, err)
 	}
 }
 

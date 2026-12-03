@@ -52,7 +52,7 @@ func (t *tools) pipelineLog(ctx context.Context, _ *mcp.CallToolRequest, in pipe
 	if err != nil {
 		return nil, pipelineLogResult{}, err
 	}
-	p, view, err := t.pipelineStatus(ctx, in.Repo, in.Pipeline)
+	p, view, err := t.pipelineStatus(ctx, in.Repo, in.Pipeline, false)
 	if err != nil {
 		return nil, pipelineLogResult{}, err
 	}

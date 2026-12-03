@@ -207,6 +207,10 @@ func (t *tools) waitSecrets(ctx context.Context, req *mcp.CallToolRequest, p *pe
 
 func needsSecrets(in any) bool {
 	switch in := in.(type) {
+	case storeSecretInput:
+		return true
+	case apiRequestInput:
+		return len(in.Secrets) > 0
 	case linkByTokenInput:
 		return true
 	case setVariableInput:

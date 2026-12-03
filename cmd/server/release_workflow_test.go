@@ -38,8 +38,13 @@ func TestReleaseRequiresSecurityChecks(t *testing.T) {
 	require(job(release, "security"), "      contents: read", "    uses: ./.github/workflows/security.yml",
 		"      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}")
 	publish := job(release, "release")
-	require(publish, "    needs: security", "    if: github.ref_type == 'branch'", sha, "      - name: Push version commit and tag",
+	require(publish, "    needs: security", sha, "          cache: false",
+		"      - name: Push version commit and tag\n        if: github.ref_type == 'branch'",
+		"      - name: Raise version\n        id: version\n        if: github.ref_type == 'branch'",
+		"      - name: Commit version and tag locally\n        if: github.ref_type == 'branch'",
+		"      - name: Verify the tag for publication retry\n        if: github.ref_type == 'tag'",
 		"      - name: Build and publish with GoReleaser")
+	require(job(read("release-check"), "release-dry-run"), "          cache: false")
 	require(security, "  workflow_call:\n    secrets:\n      SNYK_TOKEN:\n        required: true")
 	snyk, osv := job(security, "snyk"), job(security, "osv-scanner")
 	require(snyk, sha, `          test -n "$SNYK_TOKEN"`, "          make snyk")

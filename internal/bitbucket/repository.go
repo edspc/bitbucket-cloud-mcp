@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,10 +23,12 @@ func ValidRepositoryUUID(id string) bool {
 }
 
 func (c *Client) RepositoryUUID(ctx context.Context, repo string) (string, error) {
-	var metadata struct {
-		UUID string `json:"uuid"`
+	fields := "uuid"
+	if c.needsProjectLookup(repo) {
+		fields += ",project.key,project.uuid"
 	}
-	if err := c.call(ctx, http.MethodGet, c.repoPath(repo)+"?fields=uuid", nil, &metadata); err != nil {
+	metadata, err := c.lookupRepository(ctx, repo, fields)
+	if err != nil {
 		return "", err
 	}
 	if metadata.UUID == "" {
@@ -47,12 +50,36 @@ type RepositoryProject struct {
 }
 
 func (c *Client) RepositorySettings(ctx context.Context, repo string) (Repository, error) {
+	return c.lookupRepository(ctx, repo, "uuid,slug,name,description,language,is_private,mainbranch.name,updated_on,project.key,project.uuid,project.name")
+}
+
+func (c *Client) checkRepositoryLookupSlug(repo string) error {
+	if !ValidRepositorySlug(repo) {
+		return errors.New("repo must be a repository slug, without path segments")
+	}
+	if len(c.allowedProjects) == 0 && (c.allowedProjects != nil || c.allowedRepos != nil) && !slices.Contains(c.allowedRepos, repo) {
+		return errors.New("repository is not allowed by the server policy")
+	}
+	return nil
+}
+
+// The repository response also supplies its live project. Withhold the
+// response unless that project or the requested slug is allowed.
+func (c *Client) lookupRepository(ctx context.Context, repo, fields string) (Repository, error) {
+	if err := ctx.Err(); err != nil {
+		return Repository{}, err
+	}
+	if err := c.checkRepositoryLookupSlug(repo); err != nil {
+		return Repository{}, err
+	}
 	var out Repository
-	err := c.call(ctx, http.MethodGet, c.repoPath(repo)+"?fields=uuid,slug,name,description,language,is_private,mainbranch.name,updated_on,project.key,project.uuid,project.name", nil, &out)
-	if err == nil && !c.allowsRepositoryProject(repo, out.Project.Key, out.Project.UUID) {
+	if err := c.sendUnchecked(ctx, http.MethodGet, APIURL+c.repoPath(repo)+"?fields="+fields, c.basicAuth, nil, &out); err != nil {
+		return Repository{}, err
+	}
+	if !c.allowsRepositoryProject(repo, out.Project.Key, out.Project.UUID) {
 		return Repository{}, errors.New("repository project is not allowed by the server policy")
 	}
-	return out, err
+	return out, nil
 }
 
 func (c *Client) RepositoryProject(ctx context.Context, key string) (RepositoryProject, error) {
@@ -71,15 +98,25 @@ func (c *Client) CheckedRepositorySettings(ctx context.Context, repo string, bef
 	if err != nil {
 		return Repository{}, err
 	}
-	if current.UUID != before.UUID || current.Project.Key != before.Project.Key || current.Project.UUID != before.Project.UUID {
+	if !sameRepositoryIdentity(current, before) {
 		return Repository{}, errors.New("repository identity or project changed; call the tool again")
 	}
 	return current, ctx.Err()
 }
 
 func (c *Client) checkRepositoryIdentity(ctx context.Context, repo string, before Repository) error {
-	_, err := c.CheckedRepositorySettings(ctx, repo, before)
-	return err
+	current, err := c.RepositoryIdentity(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if !sameRepositoryIdentity(current, before) {
+		return errors.New("repository identity or project changed; call the tool again")
+	}
+	return ctx.Err()
+}
+
+func sameRepositoryIdentity(a, b Repository) bool {
+	return a.UUID == b.UUID && a.Project.Key == b.Project.Key && a.Project.UUID == b.Project.UUID
 }
 
 func (c *Client) repositoryReadURL(ctx context.Context, repo string, before *Repository, parts ...string) (string, error) {

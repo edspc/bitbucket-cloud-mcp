@@ -59,8 +59,8 @@ confirmations and pipeline resources still apply.
 ## Optional API proxy
 
 Set `BITBUCKET_ENABLE_API_PROXY=true` in the operator's environment to register
-`api_request`. It defaults to `false`. Read-only mode hides the tool even when
-the flag is set. See [API proxy limits and policy](tools.md#api-proxy).
+`api_request` and `store_secret`. It defaults to `false`. Read-only mode hides
+both tools. See [API proxy limits and policy](tools.md#api-proxy).
 
 ## Webhook URL redaction
 

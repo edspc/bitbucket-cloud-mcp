@@ -127,20 +127,31 @@ func TestGetUUIDRespectsLiveProjectPolicy(t *testing.T) {
 			t.Run(project+"/"+environment, func(t *testing.T) {
 				lookups, checks := 0, 0
 				cs := connectUUID(t, Policy{Projects: []string{"APP"}}, func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Query().Get("fields") == "project.key,project.uuid" {
+					fields := r.URL.Query().Get("fields")
+					if environment == "" && fields == "uuid,project.key,project.uuid" {
+						checks++
+						writeJSON(w, map[string]any{"uuid": "{repo}", "project": map[string]string{"key": project}})
+						return
+					}
+					if environment != "" && fields == "project.key,project.uuid" {
 						checks++
 						writeJSON(w, map[string]any{"project": map[string]string{"key": project}})
 						return
 					}
 					lookups++
-					if environment == "" {
-						writeJSON(w, map[string]string{"uuid": "{repo}"})
-					} else {
+					if environment != "" {
 						writeJSON(w, map[string]any{"values": []bitbucket.Environment{{Name: environment, UUID: "{env}"}}})
+					} else {
+						t.Errorf("unexpected request for repository UUID: %s", r.URL)
+						w.WriteHeader(http.StatusBadRequest)
 					}
 				})
 				out, isErr := call(t, cs, "get_uuid", map[string]any{"repo": "repo-a", "environment": environment})
-				if checks != 1 || isErr != (project == "OTHER") || (project == "OTHER" && lookups != 0) {
+				wantLookups := 0
+				if environment != "" && project == "APP" {
+					wantLookups = 1
+				}
+				if checks != 1 || isErr != (project == "OTHER") || lookups != wantLookups || (isErr && strings.Contains(out, "{repo}")) {
 					t.Fatalf("result = %s, error = %t, checks = %d, lookups = %d", out, isErr, checks, lookups)
 				}
 			})

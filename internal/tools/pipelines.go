@@ -105,11 +105,15 @@ func definition(s *bitbucket.Selector) string {
 	return s.Type + ": " + s.Pattern
 }
 
-// pipelineStatus reads a pipeline, found by build number or UUID, with its steps.
-func (t *tools) pipelineStatus(ctx context.Context, repo, id string) (bitbucket.Pipeline, pipelineView, error) {
+// pipelineStatus reads the run by build number or UUID. A paused run needs
+// steps even in status-only mode so the client can link to the manual action.
+func (t *tools) pipelineStatus(ctx context.Context, repo, id string, statusOnly bool) (bitbucket.Pipeline, pipelineView, error) {
 	p, err := t.bb.GetPipeline(ctx, repo, id)
 	if err != nil {
 		return p, pipelineView{}, err
+	}
+	if statusOnly && !p.State.Paused() {
+		return p, t.viewPipeline(repo, p, nil), nil
 	}
 	steps, err := t.bb.ListSteps(ctx, repo, p.UUID)
 	if err != nil {
@@ -381,19 +385,23 @@ func (t *tools) runPipeline(ctx context.Context, req *mcp.CallToolRequest, in ru
 		return nil, runPipelineResult{}, err
 	}
 	r := in.request()
-	if page != nil && page.automatic {
-		commit, err := t.bb.PipelineCommit(ctx, in.Repo, r.Target.RefType, r.Target.RefName, in.Commit)
+	var repo bitbucket.Repository
+	var commit string
+	if page == nil || page.automatic {
+		repo, err = t.bb.RepositoryIdentity(ctx, in.Repo)
 		if err != nil {
 			return nil, runPipelineResult{}, err
 		}
-		page.page.info.Commit = commit
+		commit, err = t.bb.PipelineCommit(ctx, in.Repo, repo, r.Target.RefType, r.Target.RefName, in.Commit)
+		if err != nil {
+			return nil, runPipelineResult{}, err
+		}
 	}
 	if page == nil {
-		commit, err := t.bb.PipelineCommit(ctx, in.Repo, r.Target.RefType, r.Target.RefName, in.Commit)
-		if err != nil {
-			return nil, runPipelineResult{}, err
-		}
-		displayed := in
+		displayed := struct {
+			runPipelineInput
+			RepositoryUUID string `json:"repository_uuid"`
+		}{in, repo.UUID}
 		displayed.Commit = commit
 		args, err := json.MarshalIndent(displayed, "", "  ")
 		if err != nil {
@@ -407,7 +415,7 @@ func (t *tools) runPipeline(ctx context.Context, req *mcp.CallToolRequest, in ru
 			Title:   "Run a pipeline",
 			Need:    fmt.Sprintf("Review the exact commit and variables to run %s.", in.what()),
 			Outcome: "Confirmation starts this one pipeline at the displayed commit. Any secrets are passed as secured variables for this run only.",
-			Fields:  fields, Arguments: string(args), Commit: commit,
+			Fields:  fields, Arguments: string(args), Commit: commit, pipelineRepository: repo,
 		})
 		return res, runPipelineResult{}, err
 	}
@@ -418,7 +426,11 @@ func (t *tools) runPipeline(ctx context.Context, req *mcp.CallToolRequest, in ru
 	if err != nil {
 		return nil, runPipelineResult{}, err
 	}
-	r.Target.Commit = &bitbucket.Commit{Type: "commit", Hash: page.page.info.Commit}
+	if !page.automatic {
+		repo = page.page.info.pipelineRepository
+		commit = page.page.info.Commit
+	}
+	r.Target.Commit = &bitbucket.Commit{Type: "commit", Hash: commit}
 	for _, name := range in.SecretVariables {
 		r.Variables = append(r.Variables, bitbucket.Variable{Key: name, Value: values[name], Secured: true})
 	}
@@ -427,7 +439,7 @@ func (t *tools) runPipeline(ctx context.Context, req *mcp.CallToolRequest, in ru
 		return nil, runPipelineResult{}, err
 	}
 
-	p, err := t.bb.RunPipeline(bitbucket.WithWriteDeadline(ctx, page.page.info.Until), in.Repo, r)
+	p, err := t.bb.RunPipeline(bitbucket.WithWriteDeadline(ctx, page.page.info.Until), in.Repo, repo, r)
 	if err != nil {
 		return nil, runPipelineResult{}, err
 	}

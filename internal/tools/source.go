@@ -61,7 +61,17 @@ type getFileResult struct {
 	NextOffset   int    `json:"next_offset,omitempty"`
 }
 
-func (t *tools) getFile(ctx context.Context, _ *mcp.CallToolRequest, in getFileInput) (*mcp.CallToolResult, getFileResult, error) {
+type sourceFileKey struct {
+	session            *mcp.ServerSession
+	repo, commit, path string
+}
+
+type sourceFileCache struct {
+	key     sourceFileKey
+	content bitbucket.SourceFileContent
+}
+
+func (t *tools) getFile(ctx context.Context, req *mcp.CallToolRequest, in getFileInput) (*mcp.CallToolResult, getFileResult, error) {
 	if err := in.validate(false, in.Offset > 0); err != nil {
 		return nil, getFileResult{}, err
 	}
@@ -72,10 +82,20 @@ func (t *tools) getFile(ctx context.Context, _ *mcp.CallToolRequest, in getFileI
 	if err != nil {
 		return nil, getFileResult{}, err
 	}
-	data, err := t.bb.SourceFile(ctx, in.Repo, commit, in.Path, maxSourceBytes)
+	key := sourceFileKey{req.Session, in.Repo, commit, in.Path}
+	var cached bitbucket.SourceFileContent
+	if in.Offset > 0 {
+		t.mu.Lock()
+		if t.sourceFile.key == key {
+			cached = t.sourceFile.content
+		}
+		t.mu.Unlock()
+	}
+	file, err := t.bb.SourceFile(ctx, in.Repo, commit, in.Path, maxSourceBytes, cached)
 	if err != nil {
 		return nil, getFileResult{}, err
 	}
+	data := file.Data
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, getFileResult{}, errors.New("file is binary or is not UTF-8 text")
 	}
@@ -90,6 +110,13 @@ func (t *tools) getFile(ctx context.Context, _ *mcp.CallToolRequest, in getFileI
 	if end < len(data) {
 		result.NextOffset = end
 	}
+	t.mu.Lock()
+	if result.NextOffset > 0 && file.ETag != "" {
+		t.sourceFile = sourceFileCache{key, file}
+	} else if t.sourceFile.key == key {
+		t.sourceFile = sourceFileCache{}
+	}
+	t.mu.Unlock()
 	return nil, result, nil
 }
 

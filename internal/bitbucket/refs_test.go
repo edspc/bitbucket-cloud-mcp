@@ -46,22 +46,22 @@ func TestPipelineCommitResolvesFullSHA(t *testing.T) {
 		kind, ref, revision, want string
 		paths                     []string
 	}{
-		{"branch", "release/next", "", testHead, []string{"/2.0/repositories/ws/repo-a/refs/branches/release%2Fnext?"}},
-		{"tag", "v1", "", testHead, []string{"/2.0/repositories/ws/repo-a/refs/tags/v1?"}},
+		{"branch", "release/next", "", testHead, []string{"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/refs/branches/release%2Fnext?"}},
+		{"tag", "v1", "", testHead, []string{"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/refs/tags/v1?"}},
 		{"branch", "main", "abcdef0", testHead, []string{
-			"/2.0/repositories/ws/repo-a/refs/branches/main?",
-			"/2.0/repositories/ws/repo-a/commit/abcdef0?",
+			"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/refs/branches/main?",
+			"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/commit/abcdef0?",
 		}},
 		{"branch", "main", testOnRef, testOnRef, []string{
-			"/2.0/repositories/ws/repo-a/refs/branches/main?",
-			"/2.0/repositories/ws/repo-a/commit/" + testOnRef + "?",
-			"/2.0/repositories/ws/repo-a/commits?exclude=" + testHead + "&include=" + testOnRef + "&pagelen=1",
+			"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/refs/branches/main?",
+			"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/commit/" + testOnRef + "?",
+			"/2.0/repositories/ws/%7Baaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%7D/commits?exclude=" + testHead + "&include=" + testOnRef + "&pagelen=1",
 		}},
 	} {
 		t.Run(tc.ref+"@"+tc.revision, func(t *testing.T) {
 			var requests []string
 			c := newTestClient(refServer(t, &requests))
-			got, err := c.PipelineCommit(context.Background(), "repo-a", tc.kind, tc.ref, tc.revision)
+			got, err := c.PipelineCommit(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, tc.kind, tc.ref, tc.revision)
 			if err != nil || got != tc.want {
 				t.Fatalf("resolved %q, %v", got, err)
 			}
@@ -76,9 +76,31 @@ func TestPipelineCommitResolvesFullSHA(t *testing.T) {
 func TestPipelineCommitRejectsCommitOffTheRef(t *testing.T) {
 	var requests []string
 	c := newTestClient(refServer(t, &requests))
-	_, err := c.PipelineCommit(context.Background(), "repo-a", "branch", "main", testOffRef)
+	_, err := c.PipelineCommit(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, "branch", "main", testOffRef)
 	if err == nil || !strings.Contains(err.Error(), `is not on branch "main"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPipelineCommitRechecksProjectBeforeEachPinnedRead(t *testing.T) {
+	project := "APP"
+	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/2.0/repositories/ws/repo-a":
+			_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q,"project":{"key":%q}}`, testRepoUUID, project)
+		case "/2.0/repositories/ws/" + testRepoUUID + "/refs/branches/main":
+			_, _ = fmt.Fprintf(w, `{"target":{"hash":%q}}`, testHead)
+			project = "OPS"
+		default:
+			t.Errorf("unexpected pinned read after project moved: %s", r.URL.Path)
+		}
+	}).WithAllowedProjects([]string{"APP"}, nil)
+	repo, err := c.RepositoryIdentity(t.Context(), "repo-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.PipelineCommit(t.Context(), "repo-a", repo, "branch", "main", testOnRef); err == nil || !strings.Contains(err.Error(), "policy") {
+		t.Fatalf("read a commit after its repository moved: %v", err)
 	}
 }
 
@@ -89,7 +111,7 @@ func TestPipelineCommitRejectsMissingRef(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	if _, err := c.PipelineCommit(context.Background(), "repo-a", "branch", "no such branch", testOnRef); !IsStatus(err, http.StatusNotFound) {
+	if _, err := c.PipelineCommit(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, "branch", "no such branch", testOnRef); !IsStatus(err, http.StatusNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -97,7 +119,7 @@ func TestPipelineCommitRejectsMissingRef(t *testing.T) {
 func TestPipelineCommitRejectsMissingOrInvalidSHA(t *testing.T) {
 	for _, hash := range []string{"", "abc123", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"} {
 		c := newTestClient(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprintf(w, `{"target":{"hash":%q}}`, hash) })
-		if _, err := c.PipelineCommit(context.Background(), "repo-a", "branch", "main", ""); err == nil {
+		if _, err := c.PipelineCommit(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, "branch", "main", ""); err == nil {
 			t.Fatalf("accepted %q", hash)
 		}
 	}

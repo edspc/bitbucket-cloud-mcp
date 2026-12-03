@@ -87,8 +87,7 @@ including partial variable responses without their secured flag. Configured
 credentials are removed from returned strings. Webhook URLs show the scheme,
 host and any explicit port. The response sets `url_redacted` when it truncates
 or withholds a URL. Upstream webhook errors and non-JSON webhook
-bodies are withheld because they can echo the full URL. Use dedicated tools
-with browser secret entry for secret-bearing operations.
+bodies are withheld because they can echo the full URL.
 
 The proxy refuses calls when any repository, project or ref allowlist is set,
 including an empty list, or when any repository-specific tool rule is present.
@@ -104,6 +103,46 @@ oversized or unreadable, check its outcome before repeating it.
 ```json
 {"method":"GET","path":"/repositories/my-workspace/my-repo/refs/branches","query":{"pagelen":["10"]}}
 ```
+
+### Secrets in API requests
+
+Put a placeholder object such as `{"$secret":"signing"}` in a JSON body value.
+Declare its name in `secrets` with an optional `description`. The user then
+enters its value on the local approval page. Every declaration must be used.
+The same placeholder can appear more than once. Substitution applies to
+whole JSON values and encodes each secret as a string.
+
+```json
+{
+  "method": "POST",
+  "path": "/repositories/my-workspace/my-repo/hooks",
+  "body": {
+    "url": "https://example.com/hooks",
+    "description": "CI",
+    "active": true,
+    "events": ["repo:push"],
+    "secret": {"$secret": "signing"}
+  },
+  "secrets": {"signing": {"description": "Webhook signing key"}}
+}
+```
+
+For reuse, call `store_secret` with a `description`. Enter the value on its
+local page. Use the returned `secret_ref` in a later declaration, for example
+`"secrets": {"signing": {"secret_ref": "<returned reference>"}}`.
+The approval page shows the original description of the stored value. The
+server can store up to 32 secrets per session in memory and discards them
+when the session closes. A reference always requires approval for each use.
+
+Use placeholders only in fields documented as write-only or secured. Never
+put secrets in descriptions, comments, names, or unsecured variable values.
+Check the endpoint documentation if the field's behavior is unclear. Paths, headers and
+query parameters accept no secret substitution. Each call accepts up to
+16 declarations and each value up to 4096 bytes of UTF-8. The local form
+preserves surrounding spaces and normalizes line breaks to LF. After substitution
+the 64 KiB request limit still applies. Secret-bearing responses return the
+HTTP status with `response_withheld: true` on success. Server-generated
+errors show the HTTP status without upstream body or headers.
 
 ## Files and directories
 
@@ -121,7 +160,9 @@ version.
 
 `get_file` accepts files up to 1 MiB, including empty files, and returns at most
 40 KiB per call without splitting UTF-8 characters. `size` and offsets count
-bytes. Each call downloads the bounded file again. Binary files (NUL bytes or
+bytes. A continuation can reuse the most recently paginated file in the same
+MCP session after Bitbucket revalidates its ETag. Files without a strong ETag
+are downloaded again. Binary files (NUL bytes or
 invalid UTF-8), larger files and redirected downloads, including Git LFS, are
 refused. Directory entries contain their type, repository-relative path,
 size and attributes when supplied by Bitbucket.
@@ -512,6 +553,12 @@ complete status. The first poll is immediate. Set `poll_interval_seconds`
 from 1 to 60 for this call. Omit it or pass zero for 30. Project restrictions
 double the interval. Clients that supply a progress token receive a status
 notification for each poll.
+
+Set `status_only: true` to poll the run without fetching its steps. A manual
+pause still fetches steps so the result includes their links. With access
+granted through a project, each ordinary status-only poll uses two API
+requests, one for the project check and one for the pipeline. This mode is
+incompatible with `stream_logs: true`.
 
 With `stream_logs: true`, the same progress channel also delivers new log lines
 from every started step, including parallel steps. Set `step` to a UUID or

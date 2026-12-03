@@ -69,6 +69,9 @@ func reportedRateLimit(h http.Header) (int, string) {
 }
 
 func (e *APIError) rateLimitAdvice() string {
+	if e.detailsWithheld {
+		return "Rate-limit headers were withheld for this secret-bearing request. Pause and use backoff. Check the current limits: " + rateLimitDocs
+	}
 	quota := "Bitbucket did not report the quota for this request. Check the current limits for this endpoint and credential type: " + rateLimitDocs
 	if e.requestsPerHour > 0 {
 		quota = fmt.Sprintf("Bitbucket reports a total quota of %d requests per rolling hour (X-RateLimit-Limit).", e.requestsPerHour)

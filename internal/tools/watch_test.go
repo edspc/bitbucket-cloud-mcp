@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -73,17 +75,48 @@ func TestWatchPipelineUntilCompleted(t *testing.T) {
 }
 
 func TestWatchPipelineStopsWhenPaused(t *testing.T) {
-	f := newFake()
-	f.addRun("repo-a", bitbucket.State{Name: "IN_PROGRESS", Stage: &bitbucket.StateDetail{Name: "PAUSED"}},
-		bitbucket.Step{UUID: "{manual-step}", State: bitbucket.State{Name: "PENDING"}})
-	res := decodeResult[watchPipelineResult](t, mustCall(t, connect(t, f, nil), "watch_pipeline", map[string]any{"repo": "repo-a", "pipeline": "1"}))
-	if res.Outcome != "paused" || len(res.Updates) != 0 {
-		t.Fatalf("result = %+v", res)
+	for _, statusOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("statusOnly=%t", statusOnly), func(t *testing.T) {
+			f := newFake()
+			f.addRun("repo-a", bitbucket.State{Name: "IN_PROGRESS", Stage: &bitbucket.StateDetail{Name: "PAUSED"}},
+				bitbucket.Step{UUID: "{manual-step}", State: bitbucket.State{Name: "PENDING"}})
+			res := decodeResult[watchPipelineResult](t, mustCall(t, connect(t, f, nil), "watch_pipeline",
+				map[string]any{"repo": "repo-a", "pipeline": "1", "status_only": statusOnly}))
+			if res.Outcome != "paused" || len(res.Updates) != 0 {
+				t.Fatalf("result = %+v", res)
+			}
+			if res.Pipeline == nil || len(res.Pipeline.Steps) != 1 || res.Pipeline.Steps[0].URL != "https://bitbucket.org/ws/repo-a/pipelines/results/1/steps/%7Bmanual-step%7D" {
+				t.Fatalf("paused watch lost the manual step link: %+v", res)
+			}
+			expectManualStepNotice(t, res.Pipeline.Notice)
+		})
 	}
-	if res.Pipeline == nil || len(res.Pipeline.Steps) != 1 || res.Pipeline.Steps[0].URL != "https://bitbucket.org/ws/repo-a/pipelines/results/1/steps/%7Bmanual-step%7D" {
-		t.Fatalf("paused watch lost the manual step link: %+v", res)
+}
+
+func TestWatchPipelineStatusOnlyOmitsStepRequests(t *testing.T) {
+	requests := 0
+	cs := connectUUID(t, Policy{Projects: []string{"APP"}}, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		switch r.URL.Path {
+		case "/2.0/repositories/ws/repo-a":
+			_, _ = fmt.Fprint(w, `{"project":{"key":"APP"}}`)
+		case "/2.0/repositories/ws/repo-a/pipelines/1":
+			_, _ = fmt.Fprint(w, `{"build_number":1,"uuid":"{p}","state":{"name":"COMPLETED","result":{"name":"SUCCESSFUL"}}}`)
+		default:
+			t.Errorf("status-only poll requested %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	args := map[string]any{"repo": "repo-a", "pipeline": "1", "status_only": true, "stream_logs": true}
+	if out, failed := call(t, cs, "watch_pipeline", args); !failed || !strings.Contains(out, "status_only cannot be combined") || requests != 0 {
+		t.Fatalf("conflicting flags were accepted: %s (%d requests)", out, requests)
 	}
-	expectManualStepNotice(t, res.Pipeline.Notice)
+	delete(args, "stream_logs")
+	got := decodeResult[watchPipelineResult](t, mustCall(t, cs, "watch_pipeline", args))
+	if got.Outcome != "completed" || got.Pipeline == nil || !got.Pipeline.Finished ||
+		got.Pipeline.State != "COMPLETED/SUCCESSFUL" || len(got.Pipeline.Steps) != 0 || requests != 2 {
+		t.Fatalf("status-only result = %+v (%d requests)", got, requests)
+	}
 }
 
 func TestWatchPipelineTimeout(t *testing.T) {

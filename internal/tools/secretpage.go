@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 )
 
 const (
@@ -48,8 +50,9 @@ type secretPageInfo struct {
 	Fields                     []secretField
 	Until                      time.Time // when the page closes; set by askSecrets
 	Workspace                  string
-	Arguments                  string   // complete non-secret arguments, rendered as escaped JSON
-	Commit                     string   // pinned pipeline SHA, retained on the server for the approved run
+	Arguments                  string // complete non-secret arguments, rendered as escaped JSON
+	Commit                     string // pinned pipeline SHA, retained on the server for the approved run
+	pipelineRepository         bitbucket.Repository
 	webhookURLs                []string // raw destinations retained only on the server to bind webhook approvals
 	formSizeLimit              int64    // larger bound for pages collecting many webhook signing secrets
 	repositoryPreflightPending bool     // initial secret entry precedes live repository checks
@@ -64,9 +67,10 @@ type tokenHelp struct {
 }
 
 type secretField struct {
-	Name  string // form field name and key of the submitted value
-	Label string
-	Hint  string
+	Name      string // form field name and key of the submitted value
+	Label     string
+	Hint      string
+	Multiline bool // preserve spaces and accept line breaks for generic API secrets
 }
 
 func newSecretPage(tmpl *template.Template, info secretPageInfo) *secretPage {
@@ -146,7 +150,13 @@ func (p *secretPage) receive(w http.ResponseWriter, r *http.Request) {
 	values := map[string]string{}
 	var missing []string
 	for _, f := range p.info.Fields {
-		v := strings.TrimSpace(r.PostForm.Get(f.Name))
+		v := r.PostForm.Get(f.Name)
+		if f.Multiline {
+			// Browsers serialize textarea line breaks as CRLF.
+			v = strings.ReplaceAll(v, "\r\n", "\n")
+		} else {
+			v = strings.TrimSpace(v)
+		}
 		if v == "" {
 			missing = append(missing, f.Label)
 		}

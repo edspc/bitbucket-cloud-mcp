@@ -58,7 +58,7 @@ func (t *tools) lookPipeline(ctx context.Context, uri string) (bitbucket.Pipelin
 	if err := t.policy.check("get_pipeline", pipelineRef{Repo: repo, Pipeline: build}); err != nil {
 		return bitbucket.Pipeline{}, pipelineView{}, err
 	}
-	p, view, err := t.pipelineStatus(ctx, repo, build)
+	p, view, err := t.pipelineStatus(ctx, repo, build, false)
 	if bitbucket.IsStatus(err, http.StatusNotFound) {
 		return p, view, mcp.ResourceNotFoundError(uri)
 	}

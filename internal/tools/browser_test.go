@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,25 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestBrowserOpenerDoesNotInheritBitbucketToken(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses a test xdg-open")
+	}
+	dir := t.TempDir()
+	target := "http://127.0.0.1:12345/approval"
+	opener := `#!/bin/sh
+test "${BITBUCKET_API_TOKEN+x}" = "" && test "$1" = "$EXPECTED_URL"`
+	if err := os.WriteFile(filepath.Join(dir, "xdg-open"), []byte(opener), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("BITBUCKET_API_TOKEN", "test-token")
+	t.Setenv("EXPECTED_URL", target)
+	if err := openSystemBrowser(t.Context(), target); err != nil {
+		t.Fatalf("browser opener received the token or lost its URL: %v", err)
+	}
+}
 
 func TestLocalBrowserApprovesChangesWithoutClientElicitation(t *testing.T) {
 	for _, tc := range changeCases() {

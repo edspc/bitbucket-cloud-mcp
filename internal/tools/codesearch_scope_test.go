@@ -64,24 +64,27 @@ func TestSearchCodeAllProjectRepositoriesAndExceptions(t *testing.T) {
 	cs := connectUUID(t, Policy{Projects: []string{"APP", "{project-uuid}"}, Repositories: []string{"exception"}}, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/2.0/repositories/ws":
+			q := r.URL.Query().Get("q")
+			if searches > 0 {
+				checks++
+				if !strings.Contains(q, `slug = "by-key"`) || !strings.Contains(q, `slug = "by-uuid"`) || strings.Contains(q, "exception") {
+					t.Errorf("incorrect post-search lookup: %s", q)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_, _ = fmt.Fprint(w, `{"values":[{"slug":"by-key","uuid":"{00000000-0000-4000-8000-000000000001}","project":{"key":"APP"}},{"slug":"by-uuid","uuid":"{00000000-0000-4000-8000-000000000002}","project":{"uuid":"{project-uuid}"}}]}`)
+				return
+			}
 			listings++
-			if !strings.Contains(r.URL.Query().Get("q"), `project.key = "APP"`) || !strings.Contains(r.URL.Query().Get("q"), `project.uuid = "{project-uuid}"`) {
-				t.Fatalf("unrestricted listing: %s", r.URL)
+			if !strings.Contains(q, `project.key = "APP"`) || !strings.Contains(q, `project.uuid = "{project-uuid}"`) {
+				t.Errorf("unrestricted listing: %s", r.URL)
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
 			if r.URL.Query().Get("page") == "1" {
 				_, _ = fmt.Fprint(w, `{"values":[{"slug":"by-key","project":{"key":"APP"}},{"slug":"denied","project":{"key":"PRIVATE"}},{"slug":"foreign","full_name":"other/foreign","project":{"key":"APP"}}],"next":"https://api.bitbucket.org/2.0/repositories/ws?page=2"}`)
 			} else {
 				_, _ = fmt.Fprint(w, `{"values":[{"slug":"by-uuid","project":{"uuid":"{project-uuid}"}}]}`)
-			}
-		case r.Method == http.MethodGet:
-			checks++
-			switch r.URL.Path {
-			case "/2.0/repositories/ws/by-key":
-				_, _ = fmt.Fprint(w, `{"project":{"key":"APP"}}`)
-			case "/2.0/repositories/ws/by-uuid":
-				_, _ = fmt.Fprint(w, `{"project":{"uuid":"{project-uuid}"}}`)
-			default:
-				t.Fatalf("unexpected metadata lookup: %s", r.URL)
 			}
 		case r.Method == http.MethodPost:
 			searches++
@@ -101,11 +104,12 @@ func TestSearchCodeAllProjectRepositoriesAndExceptions(t *testing.T) {
 				{"url": "https://bitbucket.org/ws/exception/src/abc/main.go"},
 			}})
 		default:
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
 		}
 	})
 	out := decodeResult[searchCodeResult](t, mustCall(t, cs, "search_code", map[string]any{"query": "payment"}))
-	if len(out.MatchedFiles) != 4 || listings != 2 || checks != 2 || searches != 1 {
+	if len(out.MatchedFiles) != 4 || listings != 2 || checks != 1 || searches != 1 {
 		t.Fatalf("files=%d listings=%d checks=%d searches=%d", len(out.MatchedFiles), listings, checks, searches)
 	}
 }
