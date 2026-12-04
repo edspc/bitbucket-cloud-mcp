@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -22,16 +23,16 @@ func TestRateLimitWait(t *testing.T) {
 		"retry after first":       {http.Header{"Retry-After": {"90"}, "X-Ratelimit-Reset": {"2917"}}, 90 * time.Second},
 		"the reset otherwise":     {http.Header{"X-Ratelimit-Reset": {"2917"}}, 2917 * time.Second},
 		"a whole hour":            {http.Header{"Retry-After": {"3600"}}, time.Hour},
-		"over an hour":            {http.Header{"Retry-After": {"3601"}}, 0},
-		"a date over an hour":     {http.Header{"Retry-After": {date(time.Hour + time.Second)}}, 0},
+		"over an hour":            {http.Header{"Retry-After": {"3601"}}, time.Hour + time.Second},
+		"a date over an hour":     {http.Header{"Retry-After": {date(time.Hour + time.Second)}}, time.Hour + time.Second},
 		"a past date":             {http.Header{"Retry-After": {date(-time.Minute)}}, 0},
 		"right now":               {http.Header{"Retry-After": {"0"}}, 0},
 		"negative":                {http.Header{"Retry-After": {"-5"}}, 0},
 		"garbage":                 {http.Header{"Retry-After": {"soon"}}, 0},
-		"huge":                    {http.Header{"Retry-After": {"9223372036854775807"}}, 0},
+		"huge":                    {http.Header{"Retry-After": {"9223372036854775807"}}, time.Duration(math.MaxInt64)},
 		"a reset as a moment":     {http.Header{"X-Ratelimit-Reset": {"1791695483"}}, 0},
 		"bad retry after, reset":  {http.Header{"Retry-After": {"soon"}, "X-Ratelimit-Reset": {"60"}}, time.Minute},
-		"long retry after, reset": {http.Header{"Retry-After": {"7200"}, "X-Ratelimit-Reset": {"60"}}, time.Minute},
+		"long retry after, reset": {http.Header{"Retry-After": {"7200"}, "X-Ratelimit-Reset": {"60"}}, 2 * time.Hour},
 		"past date, reset":        {http.Header{"Retry-After": {date(-time.Minute)}, "X-Ratelimit-Reset": {"60"}}, time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {

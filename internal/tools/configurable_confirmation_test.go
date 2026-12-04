@@ -15,7 +15,7 @@ func TestConfirmationPolicyAllowsWritesWithoutElicitation(t *testing.T) {
 	mustCall(t, cs, "set_variable", map[string]any{"scope": "repository", "repo": "repo-a", "name": "PLAIN", "value": "value"})
 	mustCall(t, cs, "run_pipeline", map[string]any{"repo": "repo-a", "branch": "main"})
 	mustCall(t, cs, "add_schedule", map[string]any{"repo": "repo-a", "branch": "main", "pipeline": "default", "cron": "0 0 2 * * ? *"})
-	mustCall(t, cs, "manage_deployment", map[string]any{"repo": "repo-a", "name": "Preview", "create": true, "environment_type": "Test"})
+	mustCall(t, cs, "manage_deployments", deploymentArgs(map[string]any{"repo": "repo-a", "name": "Preview", "create": true, "environment_type": "Test"}))
 	if f.pages.served() {
 		t.Fatal("unexpected browser page")
 	}
@@ -58,15 +58,15 @@ func TestManageDeploymentNeedsApprovalAndRejectsDuplicates(t *testing.T) {
 	f := newFake()
 	cs := connectApproving(t, f)
 	args := map[string]any{"repo": "repo-a", "name": "Preview", "create": true, "environment_type": "Staging"}
-	out := mustCall(t, cs, "manage_deployment", args)
+	out := mustCall(t, cs, "manage_deployments", deploymentArgs(args))
 	if !strings.Contains(out, `"created"`) || !strings.Contains(f.pages.openedPage(), "Preview") {
 		t.Fatal(out)
 	}
-	if _, failed := call(t, cs, "manage_deployment", args); !failed {
+	if _, failed := call(t, cs, "manage_deployments", deploymentArgs(args)); !failed {
 		t.Fatal("duplicate accepted")
 	}
 	args["environment_type"] = "invalid"
-	if _, failed := call(t, cs, "manage_deployment", args); !failed {
+	if _, failed := call(t, cs, "manage_deployments", deploymentArgs(args)); !failed {
 		t.Fatal("invalid type accepted")
 	}
 }
@@ -94,12 +94,13 @@ func TestEmptyToolListsKeepDefaults(t *testing.T) {
 func TestWildcardConfirmsReadsAndWrites(t *testing.T) {
 	f := newFake()
 	cs := connectClient(t, newTestServer(t, f, Policy{Tools: []string{"*"}, ConfirmationTools: []string{"*"}}), clientOptions(nil), "")
-	for _, name := range []string{"list_pipelines", "manage_deployment"} {
+	for _, name := range []string{"list_pipelines", "manage_deployments"} {
 		args := map[string]any{"repo": "repo-a"}
-		if name == "manage_deployment" {
+		if name == "manage_deployments" {
 			args["name"] = "Preview"
 			args["create"] = true
 			args["environment_type"] = "Test"
+			args = deploymentArgs(args)
 		}
 		out, failed := call(t, cs, name, args)
 		if !failed || !strings.Contains(out, "URL elicitation") {
@@ -114,27 +115,45 @@ func TestWildcardConfirmsReadsAndWrites(t *testing.T) {
 func TestManageDeploymentWithoutCreate(t *testing.T) {
 	f := newFake()
 	writer := connectApproving(t, f)
-	mustCall(t, writer, "manage_deployment", map[string]any{
+	mustCall(t, writer, "manage_deployments", deploymentArgs(map[string]any{
 		"repo": "repo-a", "name": "Preview", "environment_type": "Test", "create": true,
-	})
+	}))
 	before := len(f.mutationList())
 	reader := connectClient(t, newTestServer(t, f, Policy{}), clientOptions(nil), "")
 	for _, args := range []map[string]any{
 		{"repo": "repo-a", "name": "Preview"},
 		{"repo": "repo-a", "name": "Preview", "create": false},
 	} {
-		out := decodeResult[manageDeploymentResult](t, mustCall(t, reader, "manage_deployment", args))
-		if out.Status != "existing" || out.Environment == nil || out.Environment.Name != "Preview" {
+		out := decodeResult[deploymentBatchResult](t, mustCall(t, reader, "manage_deployments", deploymentArgs(args)))
+		if len(out.Results) != 1 || out.Results[0].Status != "existing" || out.Results[0].Environment == nil || out.Results[0].Environment.Name != "Preview" {
 			t.Fatalf("unexpected existing environment: %+v", out)
 		}
 	}
-	if _, failed := call(t, reader, "manage_deployment", map[string]any{"repo": "repo-a", "name": "Missing"}); !failed {
+	if _, failed := call(t, reader, "manage_deployments", deploymentArgs(map[string]any{"repo": "repo-a", "name": "Missing"})); !failed {
 		t.Fatal("missing environment should require explicit creation")
 	}
+	list, err := reader.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var itemProperties map[string]any
+	for _, tool := range list.Tools {
+		if tool.Name == "manage_deployments" {
+			properties := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
+			items := properties["items"].(map[string]any)["items"].(map[string]any)
+			itemProperties = items["properties"].(map[string]any)
+		}
+	}
+	if itemProperties == nil {
+		t.Fatal("deployment tool or item schema missing")
+	}
 	for _, field := range []string{"allowed_branches", "allowed_users", "allowed_groups"} {
+		if _, advertised := itemProperties[field]; advertised {
+			t.Errorf("deployment tool advertises unsupported field %q", field)
+		}
 		args := map[string]any{"repo": "repo-a", "name": "Restricted", "environment_type": "Test", "create": true, field: []string{}}
-		out, failed := call(t, reader, "manage_deployment", args)
-		if !failed || !strings.Contains(out, "public API") {
+		out, failed := call(t, reader, "manage_deployments", deploymentArgs(args))
+		if !failed || !strings.Contains(out, "unexpected additional properties") || !strings.Contains(out, field) {
 			t.Fatalf("unsupported %s: %s", field, out)
 		}
 	}
@@ -144,13 +163,17 @@ func TestManageDeploymentWithoutCreate(t *testing.T) {
 }
 
 func TestRenamedDeploymentToolRetainsLegacyConfirmation(t *testing.T) {
-	f := newFake()
-	policy := Policy{ConfirmationTools: []string{"create_deployment"}}
-	cs := connectClient(t, newTestServer(t, f, policy), clientOptions(nil), "")
-	out, failed := call(t, cs, "manage_deployment", map[string]any{
-		"repo": "repo-a", "name": "Preview", "environment_type": "Test", "create": true,
-	})
-	if !failed || !strings.Contains(out, "URL elicitation") || len(f.mutationList()) != 0 {
-		t.Fatalf("legacy setting did not require confirmation: %s", out)
+	for _, alias := range []string{"create_deployment", "manage_deployment"} {
+		t.Run(alias, func(t *testing.T) {
+			f := newFake()
+			policy := Policy{ConfirmationTools: []string{alias}}
+			cs := connectClient(t, newTestServer(t, f, policy), clientOptions(nil), "")
+			out, failed := call(t, cs, "manage_deployments", deploymentArgs(map[string]any{
+				"repo": "repo-a", "name": "Preview", "environment_type": "Test", "create": true,
+			}))
+			if !failed || !strings.Contains(out, "URL elicitation") || len(f.mutationList()) != 0 {
+				t.Fatalf("legacy setting did not require confirmation: %s", out)
+			}
+		})
 	}
 }

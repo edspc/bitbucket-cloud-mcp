@@ -55,7 +55,7 @@ func (c *Client) LookupRepositories(ctx context.Context, repos []string) ([]Repo
 				continue
 			}
 			// Some credentials can read an individual repository but cannot list
-			// the workspace. A rate limit is returned immediately.
+			// the workspace. A rate limit never triggers an unfiltered fallback.
 			if !IsStatus(err, http.StatusBadRequest) && !IsStatus(err, http.StatusForbidden) &&
 				!IsStatus(err, http.StatusNotFound) && !IsStatus(err, http.StatusRequestURITooLong) {
 				return nil, false, err

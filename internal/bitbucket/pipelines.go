@@ -2,6 +2,7 @@ package bitbucket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -112,6 +113,29 @@ func (c *Client) PipelinesEnabled(ctx context.Context, repo string) (bool, error
 		return false, err
 	}
 	return cfg.Enabled, nil
+}
+
+// SetPipelinesEnabled writes to the approved repository UUID after checking live access.
+func (c *Client) SetPipelinesEnabled(ctx context.Context, repo string, before Repository, enabled bool) (bool, error) {
+	checkCtx, cancel := repositoryCheckContext(ctx)
+	defer cancel()
+	if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
+		return false, err
+	}
+	update := struct {
+		Enabled bool `json:"enabled"`
+	}{enabled}
+	var result struct {
+		Enabled *bool `json:"enabled"`
+	}
+	path := c.repoPath(before.UUID, "pipelines_config")
+	if err := c.sendUnchecked(ctx, http.MethodPut, APIURL+path, c.basicAuth, update, &result); err != nil {
+		return false, err
+	}
+	if result.Enabled == nil {
+		return false, errors.New("bitbucket returned no enabled field after the update. Verify Pipelines settings before retrying")
+	}
+	return *result.Enabled, nil
 }
 
 // PipelineSSHPublicKey returns the public half of the key pair pipelines of repo use for SSH.

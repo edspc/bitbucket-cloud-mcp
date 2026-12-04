@@ -76,6 +76,11 @@ func (p Policy) check(name string, in any) error {
 		Scope  string   `json:"scope"`
 		Branch string   `json:"branch"`
 		Tag    string   `json:"tag"`
+		Items  []struct {
+			Repo   string `json:"repo"`
+			Rename bool   `json:"rename"`
+			Delete bool   `json:"delete"`
+		} `json:"items"`
 	}
 	if err = json.Unmarshal(data, &args); err != nil {
 		return err
@@ -86,12 +91,19 @@ func (p Policy) check(name string, in any) error {
 			repos = append(repos, repo)
 		}
 	}
+	var deploymentChanges []string
+	for _, item := range args.Items {
+		repos = append(repos, item.Repo)
+		if item.Rename || item.Delete {
+			deploymentChanges = append(deploymentChanges, item.Repo)
+		}
+	}
 	for _, repo := range repos {
 		if err = p.checkRepo(repo); err != nil {
 			return err
 		}
 	}
-	if err = p.checkTool(name, repos); err != nil {
+	if err = p.checkTool(name, repos, deploymentChanges); err != nil {
 		return err
 	}
 	if args.Scope == scopeWorkspace && (p.Repositories != nil || p.Projects != nil) {
@@ -120,9 +132,6 @@ func guarded[In, Out any](t *tools, handler mcp.ToolHandlerFor[In, Out]) mcp.Too
 			return nil, out, err
 		}
 		write := isWriteTool(req.Params.Name)
-		if args, ok := any(in).(manageDeploymentInput); ok && !args.Create {
-			write = false
-		}
 		if args, ok := any(in).(manageRepositoryInput); ok {
 			// Batches handle their own approval across all actions, including reads.
 			write = args.batch() || args.writes()
@@ -181,8 +190,9 @@ func guarded[In, Out any](t *tools, handler mcp.ToolHandlerFor[In, Out]) mcp.Too
 
 func (p Policy) requiresConfirmation(name string) bool {
 	if len(p.ConfirmationTools) > 0 {
-		return slices.Contains(p.ConfirmationTools, "*") || slices.Contains(p.ConfirmationTools, name) ||
-			name == "manage_deployment" && slices.Contains(p.ConfirmationTools, "create_deployment")
+		return slices.ContainsFunc(p.ConfirmationTools, func(tool string) bool {
+			return tool == "*" || canonicalToolName(tool) == name
+		})
 	}
 	return isWriteTool(name)
 }
@@ -190,6 +200,9 @@ func (p Policy) requiresConfirmation(name string) bool {
 func (p Policy) requiresCallConfirmation(name string, in any) bool {
 	if args, ok := in.(manageRepositoryInput); ok && len(p.ConfirmationTools) == 0 {
 		return slices.ContainsFunc(args.selectedActions(), repositoryAction.writes)
+	}
+	if args, ok := in.(manageDeploymentsInput); ok && len(p.ConfirmationTools) == 0 {
+		return slices.ContainsFunc(args.Items, deploymentOperation.writes)
 	}
 	if name == "api_request" && len(p.ConfirmationTools) == 0 {
 		if request, ok := in.(apiRequestInput); ok {
@@ -201,7 +214,7 @@ func (p Policy) requiresCallConfirmation(name string, in any) bool {
 
 func isWriteTool(name string) bool {
 	switch name {
-	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployment", "manage_repository", "create_pull_request_comment":
+	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployments", "manage_repository", "create_pull_request_comment":
 		return true
 	}
 	return false

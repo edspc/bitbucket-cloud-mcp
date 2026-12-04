@@ -14,6 +14,7 @@ import (
 type repositoryAction struct {
 	Webhook           *webhookInput           `json:"webhook,omitempty" jsonschema:"one webhook operation"`
 	BranchRestriction *branchRestrictionInput `json:"branch_restriction,omitempty" jsonschema:"one Git branch restriction operation"`
+	PipelinesEnabled  *bool                   `json:"pipelines_enabled,omitempty" jsonschema:"enable Pipelines with true or disable them with false; use a separate action from other settings"`
 	Slug              string                  `json:"slug,omitempty" jsonschema:"new lowercase slug; also changes the repository name"`
 	Project           string                  `json:"project,omitempty" jsonschema:"destination project key in the configured workspace"`
 	Description       *string                 `json:"description,omitempty" jsonschema:"new description; use an empty string to clear it"`
@@ -34,6 +35,7 @@ type repositoryActionResult struct {
 	DeletedWebhookUUID         string                  `json:"deleted_webhook_uuid,omitempty"`
 	ContentTrust               string                  `json:"content_trust"`
 	Repository                 *repositoryView         `json:"repository,omitempty"`
+	PipelinesEnabled           *bool                   `json:"pipelines_enabled,omitempty" jsonschema:"Pipelines state returned by Bitbucket after the update"`
 	BranchRestriction          *bitbucket.BranchRule   `json:"branch_restriction,omitempty"`
 	BranchRestrictions         *[]bitbucket.BranchRule `json:"branch_restrictions,omitempty"`
 	DeletedBranchRestrictionID int                     `json:"deleted_branch_restriction_id,omitempty"`
@@ -94,13 +96,17 @@ func (a repositoryAction) hasSettings() bool {
 }
 
 func (a repositoryAction) writes() bool {
-	return a.hasSettings() ||
+	return a.hasSettings() || a.PipelinesEnabled != nil ||
 		a.Webhook != nil && a.Webhook.Action != "list" && a.Webhook.Action != "get" ||
 		a.BranchRestriction != nil && a.BranchRestriction.Action != "list" && a.BranchRestriction.Action != "get"
 }
 
 func (a repositoryAction) validate() error {
 	switch {
+	case a.PipelinesEnabled != nil:
+		if a.hasSettings() || a.Webhook != nil || a.BranchRestriction != nil {
+			return errors.New("pipelines_enabled must be in a separate action")
+		}
 	case a.Webhook != nil:
 		if a.hasSettings() || a.BranchRestriction != nil {
 			return errors.New("use a separate action for a webhook, branch restriction or repository settings")

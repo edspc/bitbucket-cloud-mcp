@@ -25,7 +25,7 @@ and status changes. Encode the selector as one path segment. For example,
 
 For example, use `bitbucket://pipeline-scopes/api/branch/main` or
 `bitbucket://pipeline-scopes/api/pullrequest/42`. Get an environment UUID
-from `get_uuid`, `manage_deployment` or Bitbucket settings. These subscriptions
+from `get_uuid`, `list_deployments` or Bitbucket settings. These subscriptions
 keep polling after a run finishes or pauses. For individual step changes,
 subscribe to the pipeline itself.
 

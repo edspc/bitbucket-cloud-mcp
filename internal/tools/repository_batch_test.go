@@ -39,6 +39,33 @@ func batchRule(kind string) map[string]any {
 	}}
 }
 
+func TestManageRepositoryBatchEnablesPipelines(t *testing.T) {
+	var writes []string
+	cs := connectUUID(t, Policy{ConfirmationTools: []string{"delete_variable"}}, func(w http.ResponseWriter, r *http.Request) {
+		if serveBatchRepo(w, r) {
+			return
+		}
+		if r.Method != http.MethodPut {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		writes = append(writes, r.URL.Path)
+		writeJSON(w, map[string]bool{"enabled": true})
+	})
+	out := decodeResult[manageRepositoryResult](t, mustCall(t, cs, "manage_repository", map[string]any{
+		"repos": []string{"repo-a", "repo-b"}, "actions": []map[string]any{{"pipelines_enabled": true}},
+	}))
+	want := []string{batchRepoPath + fakeSourceUUID + "/pipelines_config", batchRepoPath + fakeTargetUUID + "/pipelines_config"}
+	if !slices.Equal(writes, want) || out.Status != "completed" || len(out.Results) != len(want) {
+		t.Fatalf("writes = %v, result = %+v", writes, out)
+	}
+	for _, entry := range out.Results {
+		if entry.Status != "completed" || entry.Result == nil || entry.Result.PipelinesEnabled == nil || !*entry.Result.PipelinesEnabled {
+			t.Fatalf("missing enabled state in batch entry %+v", entry)
+		}
+	}
+}
+
 func TestManageRepositoryBatchUsesOneApprovalAndOrderedUUIDWrites(t *testing.T) {
 	f := newFake()
 	cs := connectRetryingItself(t, f)
@@ -200,6 +227,7 @@ func TestManageRepositoryBatchRejectsInvalidOrDeniedInputsBeforeRequests(t *test
 		}, Policy{}, "at most 100"},
 		{"tool denied", map[string]any{"repos": []string{"repo-a", "repo-b"}}, Policy{Tools: []string{"*", "!manage_repository@repo-b"}}, "denied"},
 		{"repo denied", map[string]any{"repos": []string{"repo-a", "repo-b"}}, Policy{Repositories: []string{"repo-a"}}, "not allowed"},
+		{"Pipelines with other settings", map[string]any{"repo": "repo-a", "pipelines_enabled": false, "description": "change"}, Policy{}, "separate action"},
 		{"rename multiple", map[string]any{"repos": []string{"repo-a", "repo-b"}, "slug": "new-name"}, Policy{}, "exactly one repository"},
 		{"move before subsequent action", map[string]any{"repo": "repo-a", "actions": []any{map[string]any{"project": "APP"}, batchRule("force")}}, Policy{}, "last action"},
 		{"repeat change", map[string]any{"repo": "repo-a", "actions": []any{

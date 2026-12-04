@@ -14,6 +14,20 @@ import (
 	"testing/iotest"
 )
 
+func TestSetPipelinesEnabledRejectsMovedRepository(t *testing.T) {
+	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/2.0/repositories/ws/repo-a" {
+			t.Errorf("unexpected request after project moved: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q,"project":{"key":"OPS"}}`, testRepoUUID)
+	}).WithAllowedProjects([]string{"APP"}, nil)
+	before := Repository{UUID: testRepoUUID}
+	before.Project.Key = "APP"
+	if _, err := c.SetPipelinesEnabled(t.Context(), "repo-a", before, true); err == nil || !strings.Contains(err.Error(), "not allowed by the server policy") {
+		t.Fatalf("Pipelines update after project moved returned %v", err)
+	}
+}
+
 func TestRunPipelineSendsTarget(t *testing.T) {
 	var path, body string
 	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {

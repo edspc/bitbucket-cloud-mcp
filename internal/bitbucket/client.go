@@ -24,14 +24,16 @@ const (
 const maxErrorBody = 64 << 10
 
 type Config struct {
-	Workspace string
-	Email     string
-	Token     string
+	Workspace       string
+	Email           string
+	Token           string
+	RequestInterval time.Duration
 }
 
 type Client struct {
 	http            *http.Client
 	cfg             Config
+	pacer           *RequestPacer
 	allowedProjects []string
 	allowedRepos    []string // allowed in any project when projects are limited
 }
@@ -41,7 +43,11 @@ func New(httpClient *http.Client, cfg Config) *Client {
 	// the redirect points; the API never needs redirects.
 	hc := *httpClient
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{http: &hc, cfg: cfg}
+	c := &Client{http: &hc, cfg: cfg}
+	if cfg.RequestInterval > 0 {
+		c.pacer = NewRequestPacer(cfg.RequestInterval)
+	}
+	return c
 }
 
 // Workspace names the authority shown on approval pages, without exposing credentials.
@@ -143,6 +149,9 @@ func (c *Client) send(ctx context.Context, method, rawURL string, auth func(*htt
 	if err := checkCtx.Err(); err != nil {
 		return err
 	}
+	if method == http.MethodGet {
+		ctx = c.projectReadRetryContext(ctx, rawURL)
+	}
 	return c.sendUnchecked(ctx, method, rawURL, auth, in, out)
 }
 
@@ -224,7 +233,7 @@ func (c *Client) get(ctx context.Context, rawURL string, auth func(*http.Request
 	if err := c.checkProjectURL(ctx, rawURL); err != nil {
 		return nil, err
 	}
-	return c.getUnchecked(ctx, rawURL, auth, header)
+	return c.getUnchecked(c.projectReadRetryContext(ctx, rawURL), rawURL, auth, header)
 }
 
 // getUnchecked is get without the project check, for listings that name no repository.

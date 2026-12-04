@@ -4,14 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 )
 
 type toolRule struct {
-	name, repo string
-	deny       bool
+	name, repo            string
+	deny                  bool
+	legacyDeploymentAllow bool
 }
 
 func parseToolRule(entry string) (toolRule, error) {
@@ -20,10 +22,17 @@ func parseToolRule(entry string) (toolRule, error) {
 	if name == "" || name != "*" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" || scoped && !bitbucket.ValidRepositorySlug(repo) {
 		return toolRule{}, errors.New("expected tool, !tool, tool@repo or !tool@repo; only a complete * wildcard is supported")
 	}
-	if name == "create_deployment" {
-		name = "manage_deployment"
+	canonical := canonicalToolName(name)
+	return toolRule{name: canonical, repo: repo, deny: deny, legacyDeploymentAllow: !deny && canonical != name}, nil
+}
+
+func canonicalToolName(name string) string {
+	switch name {
+	case "create_deployment", "manage_deployment":
+		return "manage_deployments"
+	default:
+		return name
 	}
-	return toolRule{name: name, repo: repo, deny: deny}, nil
 }
 
 // ValidateToolRules rejects malformed restrictions before the server starts or saves them.
@@ -70,7 +79,7 @@ func (p Policy) checkRenameToolRules(from, to string) error {
 	return nil
 }
 
-func (p Policy) checkTool(name string, repos []string) error {
+func (p Policy) checkTool(name string, repos, deploymentChanges []string) error {
 	rules := make([]toolRule, 0, len(p.Tools))
 	allowlist := false
 	scoped := false
@@ -99,6 +108,9 @@ func (p Policy) checkTool(name string, repos []string) error {
 			// Denials always win, independently of order and wildcard allowances.
 			if rule.deny {
 				return errors.New("tool is denied by the server policy")
+			}
+			if rule.legacyDeploymentAllow && slices.Contains(deploymentChanges, repo) {
+				continue
 			}
 			allowed = true
 		}

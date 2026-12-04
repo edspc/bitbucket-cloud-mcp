@@ -3,16 +3,16 @@ package bitbucket
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// maxRateLimitWait bounds the wait a 429 response may ask for. Bitbucket counts requests over a
-// rolling hour, so a longer wait is a misread header, such as a reset given as a moment rather
-// than in seconds.
-const maxRateLimitWait = time.Hour
+// Bitbucket's undocumented reset hint is treated as seconds within the rolling
+// quota window, so a reset timestamp cannot be mistaken for a wait in seconds.
+const maxRateLimitReset = time.Hour
 
 const rateLimitDocs = "https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/"
 
@@ -28,32 +28,37 @@ func RateLimited(err error) (time.Duration, bool) {
 
 // rateLimitWait is how long a 429 response says to wait: by Retry-After first, in seconds or as
 // a date, and else by X-RateLimit-Reset, the seconds until the limit resets, which Bitbucket
-// sends without documenting it. It is zero when neither says a wait within maxRateLimitWait.
+// sends without documenting it. Each caller decides how long it can wait.
 func rateLimitWait(h http.Header, now time.Time) (time.Duration, string) {
-	retryAfter := h.Get("Retry-After")
-	if when, err := http.ParseTime(retryAfter); err == nil {
-		// The date has whole seconds; against the start of the current second the wait is
-		// rounded up to them.
-		if wait := when.Sub(now.Truncate(time.Second)); wait > 0 && wait <= maxRateLimitWait {
-			return wait, "Retry-After"
-		}
-	} else if wait := waitSeconds(retryAfter); wait > 0 {
+	if wait := retryAfterWait(h.Get("Retry-After"), now); wait > 0 {
 		return wait, "Retry-After"
 	}
-	if wait := waitSeconds(h.Get("X-RateLimit-Reset")); wait > 0 {
+	if wait := rateLimitSeconds(h.Get("X-RateLimit-Reset")); wait > 0 && wait <= maxRateLimitReset {
 		return wait, "X-RateLimit-Reset"
 	}
 	return 0, ""
 }
 
-// waitSeconds reads a wait given in seconds; zero when v is not one within maxRateLimitWait.
-func waitSeconds(v string) time.Duration {
-	s, err := strconv.Atoi(v)
-	// Bounded before the conversion, which would overflow for huge values.
-	if err != nil || s <= 0 || s > int(maxRateLimitWait/time.Second) {
+func retryAfterWait(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if when, err := http.ParseTime(value); err == nil {
+		// The date has whole seconds; against the start of the current second the wait is
+		// rounded up to them.
+		return max(0, when.Sub(now.Truncate(time.Second)))
+	}
+	return rateLimitSeconds(value)
+}
+
+func rateLimitSeconds(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.Trim(value, "0123456789") != "" {
 		return 0
 	}
-	return time.Duration(s) * time.Second
+	seconds, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || seconds > uint64(math.MaxInt64/int64(time.Second)) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func reportedRateLimit(h http.Header) (int, string) {
@@ -81,6 +86,9 @@ func (e *APIError) rateLimitAdvice() string {
 	}
 	switch e.retrySource {
 	case "Retry-After":
+		if e.RetryAfter == time.Duration(math.MaxInt64) {
+			return "Retry-After exceeds the supported duration. Check the current limits before retrying: " + rateLimitDocs
+		}
 		return fmt.Sprintf("Wait at least %d seconds before retrying (Retry-After). ", int(e.RetryAfter/time.Second)) + quota
 	case "X-RateLimit-Reset":
 		return fmt.Sprintf("Bitbucket sent a reset hint of %d seconds (X-RateLimit-Reset). Wait before retrying. ", int(e.RetryAfter/time.Second)) + quota

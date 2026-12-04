@@ -19,14 +19,26 @@ the operation returns an error.
 ## Request intervals
 
 Tools that can make multiple Bitbucket API requests accept
-`request_interval_ms` from 0 to 60000. The first request starts immediately.
-For example, set `request_interval_ms: 500` on `manage_repository` to space
-request starts at least half a second apart. The interval applies to access
-checks, pagination and other requests within the same call. Omit it or use
-zero for the default timing. Separate calls have independent intervals.
+`request_interval_ms` from 0 to 60000. For example, set
+`request_interval_ms: 500` on `manage_repository` to space request starts
+within that call at least half a second apart. The interval covers access
+checks, pagination and retries. The server also enforces its
+[global interval](configuration.md#request-throttling) across calls and
+background polling. Omit the call parameter or use zero to inherit global
+timing.
 
 `watch_pipeline` also accepts `poll_interval_seconds` to control how often it
 polls. `request_interval_ms` spaces the API requests that make up a poll.
+
+Batch calls through `manage_repository` with `repos` or `actions`,
+`manage_deployments`, and `list_deployments` with `items` can retry a
+request up to twice after HTTP 429. Each retry waits at least as long as
+`Retry-After` or, if unusable, `X-RateLimit-Reset` when available. The minimum
+waits are 1 second before the first retry and 2 seconds before the second.
+The tool returns the failure if the server asks it to wait more than
+60 seconds or the retry wait would outlast the call or approval. A write
+that received HTTP 429 is retried only after rechecking its target and
+approval. Earlier completed batch actions are preserved.
 
 ## Commit history
 
@@ -241,7 +253,7 @@ and legacy identity-less OAuth credentials are unsupported.
 slug, project, description, language, privacy, main branch and URL. A call to
 `manage_repository` with only `repo` returns the same settings.
 
-To update a repository, call `manage_repository` with at least one of
+To update repository metadata, call `manage_repository` with at least one of
 `slug`, `project` (a project key in the configured workspace),
 `description` or `language` (for example, `go`). Use an empty string to clear
 the description or language.
@@ -252,12 +264,21 @@ the resulting URL. Both the current repository and its destination must
 satisfy server access policy.
 A rename also requires the same repository-specific tool rules on both slugs.
 
+Set `pipelines_enabled` to `true` to enable Pipelines or `false` to disable
+them. The result includes the state returned by Bitbucket. In a batch, give
+`pipelines_enabled` its own action.
+
+```json
+{"repo":"api","pipelines_enabled":true}
+```
+
 ### Batch operations
 
 In `manage_repository`, use `repos` to select several repositories or `repo`
 to select one. Use `actions` to supply several operations. An action contains
-repository settings, one `branch_restriction` or one `webhook`. An empty action
-reads repository settings. Without `actions`, the top-level operation applies
+repository settings, a `pipelines_enabled` setting, one `branch_restriction`
+or one `webhook`. An empty action reads repository settings.
+Without `actions`, the top-level operation applies
 to each repository. Existing calls with `repo` and a top-level operation keep
 their single result.
 
@@ -624,15 +645,45 @@ matching UUIDs for selection.
 
 ## Deployment environments
 
-Call `manage_deployment` with `repo` and `name` to look up an existing
-environment by its exact name. To create a new one, pass `create: true` and
-`environment_type` (`Test`, `Staging` or `Production`). Creation requires
-confirmation by default and rejects duplicate names. The result includes the
-environment name and UUID. Use `run_pipeline` to execute a deployment pipeline.
+`list_deployments` takes an `items` array of objects with a `repo`. It returns
+the environments and their UUIDs for each repository in order. A top-level
+`repo` keeps the single-repository response. The tool follows each repository's
+pages within the [internal lookup limit](#pagination) and is available in
+read-only mode.
+
+```json
+{"items":[{"repo":"api"},{"repo":"worker"}]}
+```
+
+`manage_deployments` takes an `items` array. Use `repo` and `name` in each
+item to look up an environment by its exact name. To create one, pass `create: true` and
+`environment_type` (`Test`, `Staging` or `Production`). To rename an existing
+environment, pass `rename: true`, its `uuid` from `list_deployments`, and the
+desired `name`. A `rename_requested`
+result means Bitbucket accepted the update. Use `list_deployments` to check
+the resulting name. To delete an existing environment, pass its `name` and
+`delete: true`. A successful deletion returns `deleted` and identifies the
+removed environment.
+
+```json
+{"items":[{"repo":"api","uuid":"{01234567-89ab-cdef-0123-456789abcdef}","name":"Preview","rename":true},{"repo":"worker","name":"Legacy","delete":true}]}
+```
+
+Both batch tools accept 1 to 100 items and process them in order. They stop
+at the first execution failure and report the failed item and any skipped
+items. Completed changes stay applied. If a detailed result exceeds the
+batch output budget, the item has `result_omitted: true`. Request a smaller
+batch or read the affected repository individually.
+
+Writes share one confirmation by default. The approval shows the repository
+UUID for each item and the environment UUID for renames and deletions.
+The server checks each target again before dispatch. Create, rename and
+delete items must target distinct environments in a batch. Split operations
+that depend on an environment created or renamed by an earlier item into
+separate write calls. Use `run_pipeline` to execute a deployment pipeline.
 
 Configure deployment branch, user and group restrictions in Bitbucket under
-Repository settings > Pipelines > Deployments. The tool rejects
-`allowed_branches`, `allowed_users` and `allowed_groups`. Track public REST
+Repository settings > Pipelines > Deployments. Track public REST
 API support in [BCLOUD-21703](https://jira.atlassian.com/browse/BCLOUD-21703)
 and [BCLOUD-24203](https://jira.atlassian.com/browse/BCLOUD-24203).
 

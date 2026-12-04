@@ -30,11 +30,14 @@ the scopes required by the requested endpoint.
 | Code search | `read:repository:bitbucket`, `read:workspace:bitbucket` |
 | User UUID lookup | `read:user:bitbucket` |
 | Repository settings updates | `admin:repository:bitbucket`, `read:repository:bitbucket` for identity checks. Add `read:project:bitbucket` if resolving the destination project for a project UUID allowlist |
+| Enable or disable Pipelines | `admin:repository:bitbucket`, `read:repository:bitbucket` for identity checks |
 | Git branch rules | `admin:repository:bitbucket` for reads and writes. Writes also use `read:repository:bitbucket` |
 | SSH repository links | `admin:repository:bitbucket`, `read:pipeline:bitbucket`, `write:ssh-key:bitbucket`. Add `delete:ssh-key:bitbucket` for replacement |
 | Pipeline, schedule, deployment and variable reads | `read:pipeline:bitbucket` |
 | Run or stop pipelines and manage schedules | `read:pipeline:bitbucket`, `write:pipeline:bitbucket`. Running a pipeline or adding a schedule checks Pipelines settings with `admin:repository:bitbucket`. Running a pipeline also resolves its ref with `read:repository:bitbucket` |
-| Set or delete pipeline variables and create deployment environments | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket`. Creating an environment also checks Pipelines settings with `admin:repository:bitbucket` |
+| Set or delete pipeline variables | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket` |
+| Look up a deployment environment by name with `manage_deployments` | `read:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks |
+| Create, rename or delete deployment environments | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks. Creating an environment also checks Pipelines settings with `admin:repository:bitbucket` |
 | Link repositories by token | `admin:repository:bitbucket` to check Pipelines settings, `read:repository:bitbucket` for identity checks, `read:pipeline:bitbucket` and `admin:pipeline:bitbucket` for the destination variable |
 | Pull request reads and comments | `read:pullrequest:bitbucket`. PR comparison lookups also use `read:repository:bitbucket` |
 | List or read webhooks | `read:webhook:bitbucket` |
@@ -52,8 +55,8 @@ Start the server with `--read-only` or set `BITBUCKET_READ_ONLY=true`. The flag
 takes precedence over `false`. Invalid boolean values stop startup.
 
 This mode registers only read-only tools. Use `get_repository`,
-`get_branch_restrictions` and `get_uuid` for reads that correspond to
-`manage_repository` and `manage_deployment`. Access rules, configured read
+`get_branch_restrictions`, `list_deployments` and `get_uuid` for reads that correspond to
+`manage_repository` and `manage_deployments`. Access rules, configured read
 confirmations and pipeline resources still apply.
 
 ## Optional API proxy
@@ -76,6 +79,17 @@ and can be combined with `--read-only`.
 Both modes hide embedded credentials and fragments. Use `path+query` if
 webhook paths contain credentials. A tool call can request stricter redaction
 with `webhook.url_redaction`. The API proxy shows only the origin.
+
+## Request throttling
+
+Set `BITBUCKET_REQUEST_INTERVAL_MS=250` or pass `--request-interval-ms 250`
+to space the start of outgoing Bitbucket requests by at least 250 ms across
+the server process. The interval is shared by concurrent tool calls,
+access checks, pagination and background polling. Accepted values range
+from 0 to 60000 ms. The default is 50 ms. Set 0 to disable the global interval.
+The CLI flag overrides the environment variable, including with a value of 0.
+
+See [per-call intervals and batch retries](tools.md#request-intervals).
 
 ## Local system browser
 
@@ -144,8 +158,11 @@ Link tools check both repositories. Pipeline resources and subscriptions use
 `get_pipeline` rules. A repository-specific rule requires calls to that tool
 to name a repository, so it can prevent a workspace variable call or code search
 without `repo`. Use global rules for tools without a repository argument,
-such as `search_repositories`. Tool rules and confirmation lists accept
-`create_deployment` as an alias for `manage_deployment`.
+such as `search_repositories`. The legacy names `create_deployment` and
+`manage_deployment` still apply to denials and confirmation requirements for
+`manage_deployments`. In an allowlist, they grant only environment lookup and
+creation. Renaming and deletion require a matching `manage_deployments` or
+wildcard allow entry.
 
 ## macOS Keychain setup
 

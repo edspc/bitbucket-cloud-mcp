@@ -25,15 +25,58 @@ type EnvironmentType struct {
 	Name string `json:"name"`
 }
 
-func (c *Client) CreateEnvironment(ctx context.Context, repo, name, kind string) (Environment, error) {
+// CheckedListEnvironments reads the approved repository and rechecks its identity before each page.
+func (c *Client) CheckedListEnvironments(ctx context.Context, repo string, before Repository) ([]Environment, error) {
+	var envs []Environment
+	err := walkCollectionPages(ctx, APIURL+c.repoPath(before.UUID, "environments"), func(next string) (apiPage[Environment], error) {
+		if err := c.checkRepositoryIdentity(ctx, repo, before); err != nil {
+			return apiPage[Environment]{}, err
+		}
+		return readPageUnchecked[Environment](c.repositoryReadRetryContext(ctx, repo, &before), c, next, collectionPageSize)
+	}, func(page []Environment) bool {
+		envs = append(envs, page...)
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return envs, nil
+}
+
+func (c *Client) CreateEnvironment(ctx context.Context, repo string, before Repository, name, kind string) (Environment, error) {
 	var env Environment
 	body := struct {
 		Type            string          `json:"type"`
 		Name            string          `json:"name"`
 		EnvironmentType EnvironmentType `json:"environment_type"`
 	}{"deployment_environment", name, EnvironmentType{kind}}
-	err := c.call(ctx, http.MethodPost, c.repoPath(repo, "environments"), body, &env)
+	err := c.writeEnvironment(ctx, repo, before, http.MethodPost, body, &env)
 	return env, err
+}
+
+func (c *Client) RenameEnvironment(ctx context.Context, repo string, before Repository, environmentUUID, name string) error {
+	// The changes endpoint expects an envelope that the public OpenAPI schema omits.
+	body := struct {
+		Change struct {
+			Name string `json:"name"`
+		} `json:"change"`
+	}{}
+	body.Change.Name = name
+	return c.writeEnvironment(ctx, repo, before, http.MethodPost, body, nil, environmentUUID, "changes")
+}
+
+func (c *Client) DeleteEnvironment(ctx context.Context, repo string, before Repository, environmentUUID string) error {
+	return c.writeEnvironment(ctx, repo, before, http.MethodDelete, nil, nil, environmentUUID)
+}
+
+func (c *Client) writeEnvironment(ctx context.Context, repo string, before Repository, method string, body, out any, parts ...string) error {
+	checkCtx, cancel := repositoryCheckContext(ctx)
+	defer cancel()
+	if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
+		return err
+	}
+	path := c.repoPath(before.UUID, append([]string{"environments"}, parts...)...)
+	return c.sendUnchecked(ctx, method, APIURL+path, c.basicAuth, body, out)
 }
 
 func (c *Client) ListDeployments(ctx context.Context, repo, environment string, limit int) (Page[Deployment], error) {

@@ -4,7 +4,42 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestRequestIntervalConfiguration(t *testing.T) {
+	var out bytes.Buffer
+	for _, invalid := range []string{"", "-1", "60001", "1.5"} {
+		if _, handled, err := commandLine([]string{"--request-interval-ms=" + invalid}, &out); !handled || err == nil {
+			t.Fatalf("invalid interval %q was accepted", invalid)
+		}
+	}
+	options, handled, err := commandLine([]string{"--request-interval-ms", "0"}, &out)
+	if handled || err != nil || options.requestIntervalMS != "0" || out.Len() != 0 {
+		t.Fatalf("options = %+v, handled = %t, error = %v", options, handled, err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{name: "default", want: 50 * time.Millisecond},
+		{name: "override", value: "250", want: 250 * time.Millisecond},
+		{name: "disabled", value: "0", want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := configFromLookup(func(name string) (string, bool) {
+				if name == requestIntervalEnv {
+					return tc.value, tc.value != ""
+				}
+				return "example", true
+			})
+			if err != nil || cfg.RequestInterval != tc.want {
+				t.Fatalf("request interval = %s, want %s, error = %v", cfg.RequestInterval, tc.want, err)
+			}
+		})
+	}
+}
 
 func TestCommandLine(t *testing.T) {
 	for _, tc := range []struct {

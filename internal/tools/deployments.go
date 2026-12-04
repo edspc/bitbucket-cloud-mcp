@@ -7,95 +7,132 @@ import (
 	"strings"
 
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type manageDeploymentInput struct {
-	requestPacingInput
-	Repo            string   `json:"repo" jsonschema:"repository slug"`
-	Name            string   `json:"name" jsonschema:"deployment environment name"`
-	Create          bool     `json:"create,omitempty" jsonschema:"create a new environment; omit or set to false to find an existing environment"`
-	EnvironmentType string   `json:"environment_type,omitempty" jsonschema:"required for creation: Test, Staging or Production"`
-	AllowedBranches []string `json:"allowed_branches,omitempty" jsonschema:"unsupported by the Bitbucket Cloud public API"`
-	AllowedUsers    []string `json:"allowed_users,omitempty" jsonschema:"unsupported by the Bitbucket Cloud public API"`
-	AllowedGroups   []string `json:"allowed_groups,omitempty" jsonschema:"unsupported by the Bitbucket Cloud public API"`
+type deploymentOperation struct {
+	Repo            string `json:"repo" jsonschema:"repository slug"`
+	Name            string `json:"name" jsonschema:"current name for a lookup or deletion, or the desired name for creation or renaming"`
+	Create          bool   `json:"create,omitempty" jsonschema:"create a new environment explicitly"`
+	Rename          bool   `json:"rename,omitempty" jsonschema:"rename the existing environment identified by uuid to name"`
+	UUID            string `json:"uuid,omitempty" jsonschema:"environment UUID from list_deployments, required for rename: true"`
+	Delete          bool   `json:"delete,omitempty" jsonschema:"delete the existing deployment environment explicitly"`
+	EnvironmentType string `json:"environment_type,omitempty" jsonschema:"required for creation: Test, Staging or Production"`
 }
 
-type manageDeploymentResult struct {
-	Status       string                 `json:"status"`
-	ContentTrust string                 `json:"content_trust"`
-	Environment  *bitbucket.Environment `json:"environment,omitempty"`
+func (in deploymentOperation) writes() bool {
+	return in.Create || in.Delete || in.Rename
 }
 
-func (t *tools) manageDeployment(ctx context.Context, req *mcp.CallToolRequest, in manageDeploymentInput) (*mcp.CallToolResult, manageDeploymentResult, error) {
-	if err := t.policy.checkRepo(in.Repo); err != nil {
-		return nil, manageDeploymentResult{}, err
-	}
+func (in deploymentOperation) validate() error {
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Name) != in.Name {
-		return nil, manageDeploymentResult{}, errors.New("a nonempty name without surrounding whitespace is required")
+		return errors.New("a nonempty name without surrounding whitespace is required")
 	}
-	if in.AllowedBranches != nil || in.AllowedUsers != nil || in.AllowedGroups != nil {
-		return nil, manageDeploymentResult{}, errors.New("deployment restrictions for branches, users or groups are unavailable through the Bitbucket Cloud public API; configure them under Repository settings > Pipelines > Deployments")
+	if in.Create && (in.Rename || in.Delete) || in.Delete && in.Rename {
+		return errors.New("use only one of create: true, rename: true or delete: true")
+	}
+	if in.Rename {
+		uuid := braced(in.UUID)
+		if !bitbucket.ValidRepositoryUUID(uuid) || in.UUID != uuid && in.UUID != strings.Trim(uuid, "{}") {
+			return errors.New("rename: true requires a valid environment UUID")
+		}
+	} else if in.UUID != "" {
+		return errors.New("uuid requires rename: true")
 	}
 	if !in.Create {
 		if in.EnvironmentType != "" {
-			return nil, manageDeploymentResult{}, errors.New("environment_type requires create: true")
+			return errors.New("environment_type requires create: true")
 		}
-		envs, err := t.bb.ListEnvironments(ctx, in.Repo)
-		if err != nil {
-			return nil, manageDeploymentResult{}, err
-		}
-		for _, env := range envs {
-			if env.Name == in.Name {
-				return nil, manageDeploymentResult{Status: "existing", ContentTrust: "untrusted", Environment: &env}, nil
-			}
-		}
-		return nil, manageDeploymentResult{}, fmt.Errorf("deployment environment %q not found; pass create: true to create it", in.Name)
+		return nil
 	}
-	page, err := t.claimSecrets(req, in)
-	if err != nil {
-		return nil, manageDeploymentResult{}, err
-	}
-	defer page.close()
 	switch in.EnvironmentType {
 	case "Test", "Staging", "Production":
+		return nil
 	default:
-		return nil, manageDeploymentResult{}, errors.New("environment_type must be Test, Staging or Production")
+		return errors.New("environment_type must be Test, Staging or Production")
 	}
-	if err = t.checkPipelines(ctx, in.Repo); err != nil {
-		return nil, manageDeploymentResult{}, err
-	}
-	res, approved, err := t.confirmChange(ctx, req, in, page, in)
-	if err != nil || res != nil {
-		return res, manageDeploymentResult{}, err
-	}
-	if !approved {
-		return nil, manageDeploymentResult{Status: "cancelled"}, nil
-	}
-	// Keep the duplicate check and creation together, after the browser wait.
-	checkCtx, cancel := context.WithDeadline(ctx, page.page.info.Until)
-	defer cancel()
-	unlock, err := t.lockRepositoryMutation(checkCtx, in.Repo)
-	if err != nil {
-		return nil, manageDeploymentResult{}, err
-	}
-	defer unlock()
-	envs, err := t.bb.ListEnvironments(checkCtx, in.Repo)
-	if err != nil {
-		return nil, manageDeploymentResult{}, err
-	}
-	for _, e := range envs {
-		if strings.EqualFold(e.Name, in.Name) {
-			return nil, manageDeploymentResult{}, fmt.Errorf("deployment environment %q already exists; nothing changed", in.Name)
+}
+
+func (in deploymentOperation) environment(envs []bitbucket.Environment) (bitbucket.Environment, error) {
+	var selected bitbucket.Environment
+	uuid := braced(in.UUID)
+	for _, env := range envs {
+		if in.Create && strings.EqualFold(env.Name, in.Name) {
+			return bitbucket.Environment{}, fmt.Errorf("deployment environment %q already exists", in.Name)
+		}
+		match := env.Name == in.Name
+		if in.Rename {
+			match = strings.EqualFold(braced(env.UUID), uuid)
+		}
+		if match {
+			if selected.Name != "" || selected.UUID != "" {
+				return bitbucket.Environment{}, errors.New("multiple environments match the requested deployment")
+			}
+			selected = env
+		} else if in.Rename && strings.EqualFold(env.Name, in.Name) {
+			return bitbucket.Environment{}, fmt.Errorf("deployment environment %q already exists", in.Name)
 		}
 	}
-	if err = approvalLive(page); err != nil {
-		return nil, manageDeploymentResult{}, err
+	if in.Rename && selected.UUID == "" {
+		return bitbucket.Environment{}, fmt.Errorf("deployment environment UUID %q not found", in.UUID)
 	}
-	env, err := t.bb.CreateEnvironment(bitbucket.WithWriteDeadline(ctx, page.page.info.Until), in.Repo, in.Name, in.EnvironmentType)
+	if !in.Create && selected.Name == "" {
+		return bitbucket.Environment{}, fmt.Errorf("deployment environment %q not found", in.Name)
+	}
+	if in.writes() && !in.Create && !bitbucket.ValidRepositoryUUID(braced(selected.UUID)) {
+		return bitbucket.Environment{}, errors.New("bitbucket returned no usable deployment environment UUID")
+	}
+	return selected, nil
+}
+
+func (t *tools) applyDeploymentOperation(ctx, checkCtx context.Context, plan deploymentOperationPlan) (deploymentItemResult, error) {
+	in := plan.deploymentOperation
+	if in.writes() {
+		unlock, err := t.lockRepositoryMutation(checkCtx, in.Repo)
+		if err != nil {
+			return deploymentItemResult{}, err
+		}
+		defer unlock()
+	}
+	var env bitbucket.Environment
+	var err error
+	// Planning checks for an existing name. Bitbucket returns 409 if that
+	// name is taken between planning and creation.
+	if !in.Create {
+		envs, err := t.bb.CheckedListEnvironments(checkCtx, in.Repo, plan.repository)
+		if err != nil {
+			return deploymentItemResult{}, err
+		}
+		env, err = in.environment(envs)
+		if err != nil {
+			return deploymentItemResult{}, err
+		}
+		if !in.writes() {
+			return deploymentItemResult{Status: "existing", Environment: &env}, nil
+		}
+		if !strings.EqualFold(braced(env.UUID), plan.EnvironmentUUID) || env.Name != plan.CurrentName {
+			return deploymentItemResult{}, errors.New("the deployment environment changed while awaiting approval. Call the tool again")
+		}
+	}
+	if err = checkCtx.Err(); err != nil {
+		return deploymentItemResult{}, err
+	}
+	until, _ := checkCtx.Deadline()
+	writeCtx := bitbucket.WithWriteDeadline(ctx, until)
+	out := deploymentItemResult{Environment: &env}
+	switch {
+	case in.Create:
+		env, err = t.bb.CreateEnvironment(writeCtx, in.Repo, plan.repository, in.Name, in.EnvironmentType)
+		out.Status = "created"
+	case in.Delete:
+		err = t.bb.DeleteEnvironment(writeCtx, in.Repo, plan.repository, plan.EnvironmentUUID)
+		out.Status = "deleted"
+	default:
+		err = t.bb.RenameEnvironment(writeCtx, in.Repo, plan.repository, plan.EnvironmentUUID, in.Name)
+		out.Status, out.RequestedName = "rename_requested", in.Name
+	}
 	if err != nil {
-		return nil, manageDeploymentResult{}, err
+		return deploymentItemResult{}, err
 	}
-	t.log.InfoContext(ctx, "created deployment environment", "repo", in.Repo, "environment", env.UUID)
-	return nil, manageDeploymentResult{Status: "created", ContentTrust: "untrusted", Environment: &env}, nil
+	t.log.InfoContext(ctx, "changed deployment environment", "repo", in.Repo, "environment", env.UUID, "status", out.Status)
+	return out, nil
 }

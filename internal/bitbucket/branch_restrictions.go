@@ -38,7 +38,7 @@ func (c *Client) ListBranchRules(ctx context.Context, repo string, page, limit i
 		return Page[BranchRule]{}, err
 	}
 	query := url.Values{"page": {strconv.Itoa(page)}, "pagelen": {strconv.Itoa(limit)}}
-	result, err := readPageUnchecked[BranchRule](ctx, c, target+"?"+query.Encode(), limit)
+	result, err := readPageUnchecked[BranchRule](c.repositoryReadRetryContext(ctx, repo, before), c, target+"?"+query.Encode(), limit)
 	return Page[BranchRule]{Values: result.Values, More: result.Next != "", Total: result.Size}, err
 }
 
@@ -80,6 +80,9 @@ func (c *Client) callPinnedBranchRule(ctx context.Context, method, repo string, 
 	var out any = &rule
 	if method == http.MethodDelete {
 		out = nil
+	}
+	if method == http.MethodGet {
+		ctx = c.repositoryReadRetryContext(ctx, repo, &before)
 	}
 	err := c.sendUnchecked(ctx, method, APIURL+c.repoPath(before.UUID, parts...), c.basicAuth, body, out)
 	return rule, err

@@ -17,6 +17,41 @@ func unsignedWebhookBatch(repos []string) map[string]any {
 	}}
 }
 
+func TestWebhookBatchRetriesOnlyRefusedCreate(t *testing.T) {
+	targets := []bitbucket.Repository{{Slug: "repo-a", UUID: fakeSourceUUID}, {Slug: "repo-b", UUID: fakeTargetUUID}}
+	first := batchRepoPath + fakeSourceUUID + "/hooks"
+	second := batchRepoPath + fakeTargetUUID + "/hooks"
+	list := strings.TrimSuffix(batchRepoPath, "/")
+	var requests []string
+	var refused bool
+	cs := connectUUID(t, Policy{ConfirmationTools: []string{"delete_variable"}}, func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + list:
+			writeJSON(w, map[string]any{"values": targets})
+		case "GET " + batchRepoPath + "repo-b":
+			writeJSON(w, targets[1])
+		case "POST " + first:
+			writeJSON(w, bitbucket.Webhook{UUID: fakeSourceUUID})
+		case "POST " + second:
+			if !refused {
+				refused = true
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			writeJSON(w, bitbucket.Webhook{UUID: fakeTargetUUID})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	out := decodeResult[manageRepositoryResult](t, mustCall(t, cs, "manage_repository", unsignedWebhookBatch([]string{"repo-a", "repo-b"})))
+	want := []string{"GET " + list, "POST " + first, "POST " + second, "GET " + batchRepoPath + "repo-b", "POST " + second}
+	if !slices.Equal(requests, want) || out.Status != "completed" || len(out.Results) != 2 {
+		t.Fatalf("requests = %v, result = %+v", requests, out)
+	}
+}
+
 func TestWebhookCreateBulkPreflightRequestCount(t *testing.T) {
 	for _, scoped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("scoped=%t", scoped), func(t *testing.T) {

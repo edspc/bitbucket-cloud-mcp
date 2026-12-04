@@ -4,11 +4,62 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestManageRepositoryConfirmsPipelinesSetting(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			f := newFake()
+			cs := connectRetryingItself(t, f)
+			var writes int
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveBatchRepo(w, r) {
+					return
+				}
+				if r.Method != http.MethodPut || r.URL.Path != batchRepoPath+fakeSourceUUID+"/pipelines_config" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				writes++
+				var payload map[string]bool
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !reflect.DeepEqual(payload, map[string]bool{"enabled": enabled}) {
+					t.Errorf("update payload = %v, error = %v", payload, err)
+				}
+				writeJSON(w, map[string]bool{"enabled": enabled})
+			})
+			f.tools.bb = bitbucket.New(&http.Client{Transport: handlerTransport{handler}}, bitbucket.Config{Workspace: "ws"})
+			args := map[string]any{"repo": "repo-a", "pipelines_enabled": enabled}
+			first, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "manage_repository", Arguments: args})
+			if err != nil || first.IsError || len(first.InputRequests) != 1 || writes != 0 {
+				t.Fatalf("approval = %+v, error = %v, writes = %d", first, err, writes)
+			}
+			prompt := first.InputRequests[secretsInputID].(*mcp.ElicitParams)
+			if status := f.pages.submit(prompt.URL, nil); status != http.StatusSeeOther {
+				t.Fatalf("approval form status = %d", status)
+			}
+			if shown := f.pages.openedPage(); !strings.Contains(shown, fakeSourceUUID) ||
+				!strings.Contains(shown, "&#34;pipelines_enabled&#34;: "+strconv.FormatBool(enabled)) {
+				t.Fatal("approval did not identify the repository and requested state")
+			}
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "manage_repository", Arguments: args,
+				RequestState: first.RequestState, InputResponses: mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}}})
+			if err != nil || res.IsError || writes != 1 {
+				t.Fatalf("result = %+v, error = %v, writes = %d", res, err, writes)
+			}
+			out := decodeResult[manageRepositoryResult](t, res.Content[0].(*mcp.TextContent).Text)
+			if out.PipelinesEnabled == nil || *out.PipelinesEnabled != enabled {
+				t.Fatalf("Pipelines state in result = %+v", out)
+			}
+		})
+	}
+}
 
 func TestManageRepositoryUpdatesRequestedFields(t *testing.T) {
 	const uuid = "{01234567-89ab-cdef-0123-456789abcdef}"

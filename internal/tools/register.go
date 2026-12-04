@@ -130,7 +130,7 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 	}, guarded(t, t.getBranchRestrictions))
 	registerTool(t, s, &mcp.Tool{
 		Name: "manage_repository", Title: "Update repository settings",
-		Description: "Read or update repository settings, Git branch restrictions and webhooks. Use repo or repos and optionally an ordered actions list applied to each repository. Batches support up to 100 repository/action combinations and stop at the first failure with per-action results. Webhook creation asks for a signing secret before Bitbucket checks unless set_secret is false. A request that also edits existing settings needs a second approval. The webhook result marks truncated URLs with url_redacted and url_notice. Omit settings.url when renaming or editing other fields to preserve the saved destination. Clients that supply an MCP progress token receive a notification after each webhook creation. Changing the slug also changes the repository name.",
+		Description: "Read or update repository settings, Git branch restrictions and webhooks. Set pipelines_enabled to true to enable Pipelines or false to disable them. Use a separate action for the Pipelines setting. Use repo or repos and optionally an ordered actions list applied to each repository. Batches support up to 100 repository/action combinations, retry HTTP 429 up to twice per request, and stop at the first failure with per-action results. Webhook creation asks for a signing secret before Bitbucket checks unless set_secret is false. A request that also edits existing settings needs a second approval. The webhook result marks truncated URLs with url_redacted and url_notice. Omit settings.url when renaming or editing other fields to preserve the saved destination. Clients that supply an MCP progress token receive a notification after each webhook creation. Changing the slug also changes the repository name.",
 		Annotations: write,
 	}, guarded(t, t.manageRepository))
 	registerTool(t, s, &mcp.Tool{
@@ -228,7 +228,16 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 		Annotations: readOnly,
 	}, guarded(t, t.pipelineLog))
 
-	registerTool(t, s, &mcp.Tool{Name: "manage_deployment", Title: "Manage a deployment environment", Description: "Look up a deployment environment by name or create one explicitly with create: true.", Annotations: write}, guarded(t, t.manageDeployment))
+	registerTool(t, s, &mcp.Tool{
+		Name: "list_deployments", Title: "List deployment environments",
+		Description: "List all deployment environments and their UUIDs. Use items with up to 100 objects containing repo, or repo for one repository. Batch results follow input order. Batch reads retry HTTP 429 up to twice per request.",
+		Annotations: readOnly,
+	}, guarded(t, t.listDeployments))
+	registerTool(t, s, &mcp.Tool{
+		Name: "manage_deployments", Title: "Manage deployment environments",
+		Description: "Process up to 100 items in order. Each item takes repo and name. Look up by current name or delete with delete: true and the current name. Create with create: true, environment_type and the desired name. Rename with rename: true, the existing environment uuid and the desired name. Batch writes share one confirmation when required. Requests retry HTTP 429 up to twice. Execution stops at the first failure and reports each item's status. A rename_requested result means Bitbucket accepted the update. Use list_deployments to check the resulting name.",
+		Annotations: write,
+	}, guarded(t, t.manageDeployments))
 
 	registerTool(t, s, &mcp.Tool{
 		Name:        "list_schedules",

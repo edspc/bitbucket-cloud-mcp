@@ -14,6 +14,7 @@ const version = "0.9.3"
 type serverOptions struct {
 	readOnly            bool
 	webhookURLRedaction string
+	requestIntervalMS   string
 }
 
 // Informational commands exit before loading credentials or starting the stdio protocol.
@@ -23,6 +24,13 @@ func commandLine(args []string, out io.Writer) (serverOptions, bool, error) {
 		flags := flag.NewFlagSet("bitbucket-cloud-mcp", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.BoolVar(&options.readOnly, "read-only", false, "")
+		flags.Func("request-interval-ms", "", func(value string) error {
+			if _, err := parseRequestInterval(value); err != nil {
+				return err
+			}
+			options.requestIntervalMS = value
+			return nil
+		})
 		flags.Func("webhook-url-redaction", "", func(mode string) error {
 			if !tools.ValidWebhookRedaction(mode) {
 				return errors.New("must be query or path+query")
@@ -43,7 +51,7 @@ func commandLine(args []string, out io.Writer) (serverOptions, bool, error) {
 	case "--version":
 		_, err = fmt.Fprintf(out, "bitbucket-cloud-mcp %s\n", version)
 	case "--help", "-h":
-		_, err = io.WriteString(out, `Usage: bitbucket-cloud-mcp [--read-only] [--webhook-url-redaction MODE]
+		_, err = io.WriteString(out, `Usage: bitbucket-cloud-mcp [--read-only] [--webhook-url-redaction MODE] [--request-interval-ms MS]
        bitbucket-cloud-mcp configure | --help | --version
 
 Run with the server options above to serve MCP over stdin/stdout.
@@ -81,6 +89,11 @@ Optional read-only mode:
 Optional webhook URL redaction:
   --webhook-url-redaction or BITBUCKET_WEBHOOK_URL_REDACTION
   query (default) keeps the path, path+query shows only the origin.
+
+Optional request throttling:
+  --request-interval-ms or BITBUCKET_REQUEST_INTERVAL_MS
+  Minimum milliseconds between Bitbucket request starts across this server.
+  Defaults to 50 ms. The valid range is 0 to 60000. Use 0 to disable it.
 
 Optional API proxy (disabled by default):
   BITBUCKET_ENABLE_API_PROXY   Set true to register api_request

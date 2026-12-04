@@ -138,17 +138,18 @@ func TestInstalledBinary(t *testing.T) {
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 					t.Errorf("non-read-only tool advertised: %s", tool.Name)
 				}
-				if (tool.Name == "get_repository" || tool.Name == "get_branch_restrictions") && (tool.InputSchema == nil || tool.OutputSchema == nil) {
+				if (tool.Name == "get_repository" || tool.Name == "get_branch_restrictions" || tool.Name == "list_deployments") &&
+					(tool.InputSchema == nil || tool.OutputSchema == nil) {
 					t.Errorf("missing Code Mode discovery schema: %s", tool.Name)
 				}
 				found[tool.Name] = true
 			}
-			for _, name := range []string{"get_repository", "get_branch_restrictions"} {
+			for _, name := range []string{"get_repository", "get_branch_restrictions", "list_deployments"} {
 				if !found[name] {
 					t.Errorf("missing read tool: %s", name)
 				}
 			}
-			for _, name := range []string{"api_request", "manage_repository", "manage_deployment", "run_pipeline", "create_pull_request_comment"} {
+			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "create_pull_request_comment"} {
 				if found[name] {
 					t.Errorf("write-capable tool advertised: %s", name)
 				}

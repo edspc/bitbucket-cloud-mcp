@@ -317,12 +317,21 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET "+repo+"/deployments", func(w http.ResponseWriter, r *http.Request) {
 		writeCollectionPage(w, r, f.deployments[r.PathValue("repo")])
 	})
+	repoSlug := func(slug string) string {
+		for name, id := range f.repoUUIDs {
+			if slug == id {
+				return name
+			}
+		}
+		return slug
+	}
 	mux.HandleFunc("POST "+repo+"/environments", func(w http.ResponseWriter, r *http.Request) {
 		var env bitbucket.Environment
 		decode(t, r, &env)
 		f.nextID++
 		env.UUID = fmt.Sprintf("{00000000-0000-4000-8000-%012d}", f.nextID)
-		f.envs[r.PathValue("repo")] = append(f.envs[r.PathValue("repo")], env)
+		slug := repoSlug(r.PathValue("repo"))
+		f.envs[slug] = append(f.envs[slug], env)
 		writeJSON(w, env)
 	})
 	mux.HandleFunc("GET "+repo+"/pipelines_config", func(w http.ResponseWriter, r *http.Request) {
@@ -363,17 +372,11 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET "+repo+"/environments", func(w http.ResponseWriter, r *http.Request) {
-		page(w, f.envs[r.PathValue("repo")])
+		page(w, f.envs[repoSlug(r.PathValue("repo"))])
 	})
 
 	varsKey := func(r *http.Request) string {
-		slug := r.PathValue("repo")
-		for name, id := range f.repoUUIDs {
-			if slug == id {
-				slug = name
-				break
-			}
-		}
+		slug := repoSlug(r.PathValue("repo"))
 		if env := r.PathValue("env"); env != "" {
 			return slug + "/" + env
 		}

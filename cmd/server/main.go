@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
 	"github.com/edspc/bitbucket-cloud-mcp/internal/tools"
 )
+
+const requestIntervalEnv = "BITBUCKET_REQUEST_INTERVAL_MS"
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -43,7 +46,12 @@ func run(ctx context.Context, log *slog.Logger, options serverOptions) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := configFromLookup(lookup)
+	cfg, err := configFromLookup(func(name string) (string, bool) {
+		if name == requestIntervalEnv && options.requestIntervalMS != "" {
+			return options.requestIntervalMS, true
+		}
+		return lookup(name)
+	})
 	if err != nil {
 		return err
 	}
@@ -73,12 +81,28 @@ func configFromLookup(lookup func(string) (string, bool)) (bitbucket.Config, err
 		return v
 	}
 	cfg := bitbucket.Config{
-		Workspace: get("BITBUCKET_WORKSPACE"),
-		Email:     get("BITBUCKET_EMAIL"),
-		Token:     get("BITBUCKET_API_TOKEN"),
+		Workspace:       get("BITBUCKET_WORKSPACE"),
+		Email:           get("BITBUCKET_EMAIL"),
+		Token:           get("BITBUCKET_API_TOKEN"),
+		RequestInterval: 50 * time.Millisecond,
 	}
 	if len(missing) > 0 {
 		return cfg, fmt.Errorf("missing configuration parameters: %s", strings.Join(missing, ", "))
 	}
+	if value, set := lookup(requestIntervalEnv); set {
+		var err error
+		cfg.RequestInterval, err = parseRequestInterval(value)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: %w", requestIntervalEnv, err)
+		}
+	}
 	return cfg, nil
+}
+
+func parseRequestInterval(value string) (time.Duration, error) {
+	ms, err := strconv.Atoi(value)
+	if err != nil || ms < 0 || ms > bitbucket.MaxRequestIntervalMS {
+		return 0, fmt.Errorf("must be an integer from 0 to %d", bitbucket.MaxRequestIntervalMS)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }

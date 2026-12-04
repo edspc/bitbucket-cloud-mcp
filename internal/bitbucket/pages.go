@@ -36,7 +36,7 @@ func readPage[T any](ctx context.Context, c *Client, rawURL string, limit int) (
 	if err := c.checkProjectURL(ctx, rawURL); err != nil {
 		return apiPage[T]{}, err
 	}
-	return readPageUnchecked[T](ctx, c, rawURL, limit)
+	return readPageUnchecked[T](c.projectReadRetryContext(ctx, rawURL), c, rawURL, limit)
 }
 
 // readPageUnchecked skips the project check. The caller must authorize the target
@@ -86,7 +86,13 @@ func list[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 }
 
 func walkPages[T any](ctx context.Context, c *Client, path string, visit func([]T) bool) error {
-	first := fmt.Sprintf("%s%s?pagelen=%d", APIURL, path, collectionPageSize)
+	return walkCollectionPages(ctx, APIURL+path, func(next string) (apiPage[T], error) {
+		return readPage[T](ctx, c, next, collectionPageSize)
+	}, visit)
+}
+
+func walkCollectionPages[T any](ctx context.Context, collection string, read func(string) (apiPage[T], error), visit func([]T) bool) error {
+	first := fmt.Sprintf("%s?pagelen=%d", collection, collectionPageSize)
 	target, err := url.Parse(first)
 	if err != nil {
 		return err
@@ -110,7 +116,7 @@ func walkPages[T any](ctx context.Context, c *Client, path string, visit func([]
 			return errors.New("bitbucket repeated a collection pagination URL")
 		}
 		seen[next] = true
-		page, err := readPage[T](ctx, c, next, collectionPageSize)
+		page, err := read(next)
 		if err != nil {
 			return err
 		}

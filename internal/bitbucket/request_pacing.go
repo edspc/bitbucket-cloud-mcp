@@ -2,14 +2,15 @@ package bitbucket
 
 import (
 	"context"
-	"net/http"
 	"sync"
 	"time"
 )
 
 type requestPacerKey struct{}
 
-// RequestPacer spaces request starts within one tool call.
+const MaxRequestIntervalMS = 60_000
+
+// RequestPacer spaces request starts within a client or a tool call.
 type RequestPacer struct {
 	interval time.Duration
 	mu       sync.Mutex
@@ -29,41 +30,48 @@ func (p *RequestPacer) WithContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, requestPacerKey{}, p)
 }
 
-func (p *RequestPacer) wait(ctx context.Context) error {
+func waitForRequestSlot(ctx context.Context, global, local *RequestPacer) error {
+	var pacers []*RequestPacer
+	if global != nil {
+		pacers = append(pacers, global)
+	}
+	if local != nil && local != global {
+		pacers = append(pacers, local)
+	}
 	for {
-		p.mu.Lock()
-		if err := ctx.Err(); err != nil {
-			p.mu.Unlock()
-			return err
+		// Reserve both slots together, so waiting for the global slot cannot
+		// consume part of the interval between two requests from the same call.
+		for _, p := range pacers {
+			p.mu.Lock()
 		}
 		now := time.Now()
-		delay := p.next.Sub(now)
-		if delay <= 0 {
-			p.next = now.Add(p.interval)
-			p.mu.Unlock()
-			return nil
+		var delay time.Duration
+		for _, p := range pacers {
+			delay = max(delay, p.next.Sub(now))
 		}
-		p.mu.Unlock()
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		err := ctx.Err()
+		for _, p := range pacers {
+			if err == nil && delay == 0 {
+				p.next = now.Add(p.interval)
+			}
+			p.mu.Unlock()
+		}
+		if err != nil || delay == 0 {
+			return err
+		}
+		if err = waitForRequest(ctx, delay); err != nil {
+			return err
 		}
 	}
 }
 
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	ctx := req.Context()
-	if pacer := RequestPacerFrom(ctx); pacer != nil {
-		// Expiration blocks a write still waiting to start. An in-flight write
-		// retains its original context because cancellation cannot undo it.
-		waitCtx, cancel := repositoryCheckContext(ctx)
-		defer cancel()
-		if err := pacer.wait(waitCtx); err != nil {
-			return nil, err
-		}
+func waitForRequest(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
-	return c.http.Do(req)
 }

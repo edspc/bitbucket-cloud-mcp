@@ -21,7 +21,7 @@ func (t *tools) confirmChange(ctx context.Context, req *mcp.CallToolRequest, in 
 		res, err := t.askSecrets(ctx, req, in, secretPageInfo{
 			Title:     "Confirm a Bitbucket change",
 			Need:      "Review the arguments and confirm this operation only if you requested it.",
-			Outcome:   "Confirmation authorizes only this one operation with the displayed arguments.",
+			Outcome:   "Confirmation authorizes the displayed operations and arguments.",
 			Arguments: string(args),
 		})
 		return res, false, err

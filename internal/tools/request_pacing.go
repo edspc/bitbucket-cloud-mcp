@@ -2,7 +2,7 @@ package tools
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
@@ -21,8 +21,8 @@ func (t *tools) paceRequests(ctx context.Context, req *mcp.CallToolRequest, in a
 		return ctx, nil
 	}
 	interval := input.requestIntervalMS()
-	if interval < 0 || interval > 60000 {
-		return ctx, errors.New("request_interval_ms must be between 0 and 60000")
+	if interval < 0 || interval > bitbucket.MaxRequestIntervalMS {
+		return ctx, fmt.Errorf("request_interval_ms must be between 0 and %d", bitbucket.MaxRequestIntervalMS)
 	}
 	if interval == 0 {
 		return ctx, nil

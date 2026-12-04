@@ -3,14 +3,34 @@ package bitbucket
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 )
 
+func TestDeleteEnvironmentRechecksRepositoryIdentity(t *testing.T) {
+	const replacementUUID = "{dddddddd-dddd-4ddd-8ddd-dddddddddddd}"
+	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/2.0/repositories/ws/repo-a" {
+			t.Errorf("unexpected request for the replaced repository: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q}`, replacementUUID)
+	})
+	if err := c.DeleteEnvironment(t.Context(), "repo-a", Repository{UUID: testRepoUUID}, "{cccccccc-cccc-4ccc-8ccc-cccccccccccc}"); err == nil {
+		t.Fatal("repository replacement did not block deletion")
+	}
+}
+
 func TestCreateDeploymentEnvironment(t *testing.T) {
 	c := newTestClient(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/2.0/repositories/ws/repo-a/environments" {
+		if r.Method == http.MethodGet && r.URL.Path == "/2.0/repositories/ws/repo-a" {
+			_, _ = fmt.Fprintf(w, `{"slug":"repo-a","uuid":%q}`, testRepoUUID)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/2.0/repositories/ws/"+testRepoUUID+"/environments" {
 			t.Errorf("request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -21,7 +41,7 @@ func TestCreateDeploymentEnvironment(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"uuid":"{environment-id}","name":"Preview"}`))
 	})
-	env, err := c.CreateEnvironment(context.Background(), "repo-a", "Preview", "Test")
+	env, err := c.CreateEnvironment(context.Background(), "repo-a", Repository{UUID: testRepoUUID}, "Preview", "Test")
 	if err != nil || env.UUID != "{environment-id}" {
 		t.Fatalf("environment: %+v, %v", env, err)
 	}

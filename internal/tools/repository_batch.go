@@ -230,12 +230,23 @@ func (t *tools) planRepositoryAction(ctx context.Context, repo string, before bi
 		return t.planBranchRestriction(ctx, repo, before, *action.BranchRestriction)
 	case action.Webhook != nil:
 		return t.planWebhook(ctx, repo, before, *action.Webhook, recheckCreate)
+	case action.PipelinesEnabled != nil:
+		return repositoryOperation{apply: func(ctx context.Context, until time.Time, _ string) (repositoryActionResult, error) {
+			enabled, err := t.bb.SetPipelinesEnabled(bitbucket.WithWriteDeadline(ctx, until), repo, before, *action.PipelinesEnabled)
+			if err != nil {
+				return repositoryActionResult{}, err
+			}
+			return repositoryActionResult{ContentTrust: "untrusted", PipelinesEnabled: &enabled}, nil
+		}}, nil
 	default:
 		return t.planRepositorySettings(ctx, repo, before, action)
 	}
 }
 
 func (t *tools) manageRepositoryOperations(ctx context.Context, req *mcp.CallToolRequest, in manageRepositoryInput) (*mcp.CallToolResult, manageRepositoryResult, error) {
+	if in.batch() {
+		ctx = bitbucket.WithBatchRateLimitRetries(ctx)
+	}
 	out := manageRepositoryResult{repositoryActionResult: repositoryActionResult{ContentTrust: "untrusted"}}
 	page, err := t.claimSecrets(req, in)
 	if err != nil {
@@ -386,7 +397,9 @@ func (t *tools) applyRepositoryBatch(ctx, checkCtx context.Context, req *mcp.Cal
 		err := checkCtx.Err()
 		var result repositoryActionResult
 		if err == nil {
-			result, err = operation.apply(ctx, until, values[operation.approval.SigningSecretField])
+			result, err = bitbucket.RetryBatchWrite(bitbucket.WithWriteDeadline(ctx, until), func(ctx context.Context) (repositoryActionResult, error) {
+				return operation.apply(ctx, until, values[operation.approval.SigningSecretField])
+			})
 		}
 		if result != (repositoryActionResult{}) {
 			if data, err := json.Marshal(result); err == nil && len(data) <= remaining {

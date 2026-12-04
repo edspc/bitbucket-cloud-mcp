@@ -69,7 +69,7 @@ func (c *Client) ListWebhooks(ctx context.Context, repo string, page, limit int,
 		return Page[Webhook]{}, err
 	}
 	q := url.Values{"page": {strconv.Itoa(page)}, "pagelen": {strconv.Itoa(limit)}}
-	result, err := readPageUnchecked[Webhook](ctx, c, target+"?"+q.Encode(), limit)
+	result, err := readPageUnchecked[Webhook](c.repositoryReadRetryContext(ctx, repo, before), c, target+"?"+q.Encode(), limit)
 	return Page[Webhook]{Values: result.Values, More: result.Next != "", Total: result.Size}, err
 }
 
@@ -79,7 +79,7 @@ func (c *Client) Webhook(ctx context.Context, repo, id string, before *Repositor
 		return Webhook{}, err
 	}
 	var hook Webhook
-	err = c.sendUnchecked(ctx, http.MethodGet, target, c.basicAuth, nil, &hook)
+	err = c.sendUnchecked(c.repositoryReadRetryContext(ctx, repo, before), http.MethodGet, target, c.basicAuth, nil, &hook)
 	return hook, err
 }
 
@@ -94,7 +94,7 @@ func (c *Client) CreateWebhook(ctx context.Context, repo string, before Reposito
 	if err := c.checkRepositoryLookup(repo, before); err != nil {
 		return Webhook{}, err
 	}
-	if recheck {
+	if recheck || ctx.Value(batchWriteRetryKey{}) == true {
 		if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
 			return Webhook{}, err
 		}
