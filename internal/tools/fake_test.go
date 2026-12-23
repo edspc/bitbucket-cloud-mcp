@@ -634,6 +634,35 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET "+repo+"/pipelines/{id}/steps/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeCollectionPage(w, r, f.steps[r.PathValue("id")])
 	})
+	mux.HandleFunc("GET "+repo+"/pipelines/{id}/steps/{step}", func(w http.ResponseWriter, r *http.Request) {
+		p := f.findRun(repoSlug(r.PathValue("repo")), r.PathValue("id"))
+		if p != nil {
+			for _, step := range f.steps[p.UUID] {
+				if strings.EqualFold(step.UUID, r.PathValue("step")) {
+					writeJSON(w, step)
+					return
+				}
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	mux.HandleFunc("POST "+repo+"/pipelines/{id}/steps/{step}/start", func(w http.ResponseWriter, r *http.Request) {
+		p := f.findRun(repoSlug(r.PathValue("repo")), r.PathValue("id"))
+		if p != nil {
+			for i, step := range f.steps[p.UUID] {
+				if strings.EqualFold(step.UUID, r.PathValue("step")) {
+					if !step.CanResume() {
+						w.WriteHeader(http.StatusConflict)
+						return
+					}
+					f.steps[p.UUID][i].State = running()
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
 	serveLog := func(w http.ResponseWriter, r *http.Request) {
 		f.logRanges = append(f.logRanges, r.Header.Get("Range"))
 		log, ok := f.logs[r.PathValue("step")]

@@ -187,7 +187,8 @@ size and attributes when supplied by Bitbucket.
 
 `list_branches` and `list_tags` take `repo` and return `refs` by name, with
 each target commit. Annotated tags can also include a message.
-`BITBUCKET_ALLOWED_REFS` applies to pipeline runs and schedule changes.
+`BITBUCKET_ALLOWED_REFS` applies to pipeline runs, manual step starts and
+schedule changes.
 
 ## Repository search
 
@@ -537,6 +538,23 @@ and return an error.
 The result includes the started pipeline, its build number, URL and
 `resource_uri`.
 
+### `start_pipeline_step`
+
+Resume one step in an existing pipeline. Pass `repo`, `pipeline` (build
+number or UUID) and `step` (UUID). In `get_pipeline` and `watch_pipeline`,
+`can_resume: true` identifies steps in `PENDING/PAUSED` or `PENDING/HALTED`.
+
+The confirmation page shows the repository, pipeline and step UUIDs. The
+server checks repository identity and step state before sending the request.
+When ref restrictions are configured, the existing run must have an allowed
+branch or tag. `start_requested` means Bitbucket accepted the request. Use
+`get_pipeline` or `watch_pipeline` to follow execution.
+[Bitbucket REST API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pipelines/#api-repositories-workspace-repo-slug-pipelines-pipeline-uuid-steps-step-uuid-start-post)
+
+```json
+{"repo":"my-repo","pipeline":"42","step":"{01234567-89ab-cdef-0123-456789abcdef}"}
+```
+
 ### `list_pipelines`, `get_pipeline`
 
 `list_pipelines` returns pipelines of `repo` newest first. Combine these
@@ -560,10 +578,10 @@ the same defaults and limits as [numbered lists](#pagination).
 States include `PENDING`, `IN_PROGRESS/RUNNING`, `IN_PROGRESS/PAUSED` and
 `COMPLETED/FAILED`. Steps include a Bitbucket URL when a UUID is available.
 
-When a run pauses for manual execution, use its `notice` to share the waiting
-step's URL and ask the user to click **Run** in Bitbucket. Use the pipeline URL
-if the waiting step's link is unavailable. A pending step alone cannot identify
-a manual step. Resume monitoring after the user starts it.
+When a run pauses for manual execution, use its `notice` to find the step
+with `can_resume: true`. Use `start_pipeline_step` when the user asks to
+resume it. For browser execution, share the step URL or the pipeline URL if
+the step link is unavailable.
 
 ### `watch_pipeline`
 

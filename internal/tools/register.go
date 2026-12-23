@@ -193,18 +193,24 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 			"through URL elicitation. Returns the started pipeline; follow it with watch_pipeline.",
 	}, guarded(t, t.runPipeline))
 	registerTool(t, s, &mcp.Tool{
+		Name:        "start_pipeline_step",
+		Title:       "Resume a manual pipeline step",
+		Description: "Start one pending step in the PAUSED or HALTED stage by repo, pipeline build number or UUID, and step UUID. Find the step and its can_resume flag with get_pipeline. Requires confirmation by default. A start_requested result means Bitbucket accepted the request. Follow execution with get_pipeline or watch_pipeline.",
+		Annotations: write,
+	}, guarded(t, t.startPipelineStep))
+	registerTool(t, s, &mcp.Tool{
 		Name:  "list_pipelines",
 		Title: "List pipelines",
 		Description: "List the pipelines of a repository, newest first, a page at a time: pass next_page back as " +
 			"page, with the same filters and limit, for older ones. Filters pick pipelines of a branch, a ref type " +
 			"or a commit, of a part of bitbucket-pipelines.yml such as 'custom: deploy', or started by push, " +
-			"manually, by a schedule or by a parent step (child pipelines). Paused results include a notice: get their steps and send the user the waiting step's URL for manual execution.",
+			"manually, by a schedule or by a parent step (child pipelines). Use get_pipeline to find resumable steps in paused runs.",
 		Annotations: readOnly,
 	}, guarded(t, t.listPipelines))
 	registerTool(t, s, &mcp.Tool{
 		Name:        "get_pipeline",
 		Title:       "Get pipeline status",
-		Description: "Get the status of a pipeline by build number or UUID, with one page of its steps and their Bitbucket URLs. Pass steps_next_page as steps_page with the same pipeline and steps_limit for more steps. When paused for a manual step, follow notice and send the user the waiting step's URL.",
+		Description: "Get the status of a pipeline by build number or UUID, with one page of its steps and their Bitbucket URLs. Pass steps_next_page as steps_page with the same pipeline and steps_limit for more steps. Steps with can_resume=true can be started using start_pipeline_step.",
 		Annotations: readOnly,
 	}, guarded(t, t.getPipeline))
 	registerTool(t, s, &mcp.Tool{
@@ -217,7 +223,7 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 			"poll_interval_seconds sets this call's base polling interval (1 to 60 seconds, 30 by default), doubled with project restrictions. Polling slows down to account for extra log requests. " +
 			"Clients that support resource subscriptions can subscribe to the pipeline's " +
 			"resource_uri instead. The server allows only two pipelines to be polled at a time, " +
-			"by watches and subscriptions together. On paused, follow pipeline.notice and send the user the waiting step's URL so they can click Run in Bitbucket.",
+			"by watches and subscriptions together. On paused, follow pipeline.notice to resume the selected manual step when requested by the user.",
 		Annotations: readOnly,
 	}, guarded(t, t.watchPipeline))
 	registerTool(t, s, &mcp.Tool{

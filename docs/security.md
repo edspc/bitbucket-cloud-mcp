@@ -47,7 +47,8 @@ expiration so a stale tab still reaches this server. The server allows up to
 
 Before a write, the server rechecks the relevant destination and access.
 A pipeline run binds the repository UUID and full commit SHA. The approval shows plain variable
-values and the names of secured variables. A schedule authorizes future runs of
+values and the names of secured variables. A manual step approval binds the
+repository, pipeline and step UUIDs. A schedule authorizes future runs of
 a branch whose head can move. Variable approvals bind the resolved deployment
 UUID and, when replacing a variable, its UUID and secured flag. Token links
 also bind the source and target repository UUIDs. A changed target or candidate

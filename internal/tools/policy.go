@@ -14,7 +14,7 @@ import (
 // Policy is operator configuration, never a tool argument. Repository, project and ref
 // lists allow all when nil and deny all when empty. With both repository and project lists,
 // a repository either list allows is allowed. Tool lists use defaults when empty and accept
-// "*" for every tool. Ref limits apply to runs and schedules.
+// "*" for every tool. Ref limits apply to runs, manual step starts and schedules.
 type Policy struct {
 	LocalBrowser        bool // open local approval pages without client URL elicitation
 	ReadOnly            bool
@@ -214,7 +214,7 @@ func (p Policy) requiresCallConfirmation(name string, in any) bool {
 
 func isWriteTool(name string) bool {
 	switch name {
-	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployments", "manage_repository", "create_pull_request_comment":
+	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "start_pipeline_step", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployments", "manage_repository", "create_pull_request_comment":
 		return true
 	}
 	return false

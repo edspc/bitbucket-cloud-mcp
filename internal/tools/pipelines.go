@@ -17,10 +17,10 @@ import (
 const (
 	defaultListLimit = 10
 	maxListLimit     = 50
-	manualStepNotice = "When a pipeline is paused for a manual step, send the user a clickable link to the step awaiting manual execution using its steps[].url, and ask them to click Run in Bitbucket. " +
-		"If steps are absent, call get_pipeline; follow steps_next_page as needed. Do not assume every pending step is manual. " +
-		"If the waiting step cannot be identified or its URL is unavailable, send the pipeline url and explain that manual action is required. " +
-		"The public Bitbucket API cannot start a manual step in an existing run. Continue monitoring after the user starts it."
+	manualStepNotice = "When the user asks to resume a pipeline and start_pipeline_step is available, call it for the selected step with can_resume=true. " +
+		"If steps are absent, call get_pipeline and follow steps_next_page as needed. " +
+		"For browser execution, send the user a clickable link from steps[].url so they can click Run in Bitbucket. " +
+		"Use the pipeline url when the step link is unavailable. Follow the run again after the step starts."
 )
 
 type pipelineView struct {
@@ -52,6 +52,7 @@ type stepView struct {
 	Error       string `json:"error,omitempty"`
 	StartedOn   string `json:"started_on,omitempty"`
 	CompletedOn string `json:"completed_on,omitempty"`
+	CanResume   bool   `json:"can_resume,omitempty" jsonschema:"true when the step is pending and paused or halted"`
 	URL         string `json:"url,omitempty" jsonschema:"page of this step on bitbucket.org; share it with the user when this step awaits manual execution"`
 }
 
@@ -83,7 +84,7 @@ func (t *tools) viewPipeline(repo string, p bitbucket.Pipeline, steps []bitbucke
 	for _, s := range steps {
 		step := stepView{
 			UUID: s.UUID, Name: s.Name, State: s.State.String(), Error: s.State.ErrorMessage(),
-			StartedOn: s.StartedOn, CompletedOn: s.CompletedOn,
+			StartedOn: s.StartedOn, CompletedOn: s.CompletedOn, CanResume: s.UUID != "" && s.CanResume(),
 		}
 		if s.UUID != "" {
 			step.URL = t.bb.StepURL(repo, p.BuildNumber, s.UUID)

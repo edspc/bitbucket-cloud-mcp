@@ -149,7 +149,7 @@ func TestInstalledBinary(t *testing.T) {
 					t.Errorf("missing read tool: %s", name)
 				}
 			}
-			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "create_pull_request_comment"} {
+			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "start_pipeline_step", "create_pull_request_comment"} {
 				if found[name] {
 					t.Errorf("write-capable tool advertised: %s", name)
 				}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Step is one step of a pipeline run.
@@ -17,6 +18,44 @@ type Step struct {
 	State       State  `json:"state"`
 	StartedOn   string `json:"started_on"`
 	CompletedOn string `json:"completed_on"`
+}
+
+// CanResume reports whether Bitbucket accepts a resume request in this step state.
+func (s Step) CanResume() bool {
+	return s.State.Name == "PENDING" && s.State.Stage != nil &&
+		(s.State.Stage.Name == "PAUSED" || s.State.Stage.Name == "HALTED")
+}
+
+func (c *Client) GetResumablePipelineStep(ctx context.Context, repo string, before Repository, pipelineUUID, stepUUID string) (Step, error) {
+	target, err := c.repositoryReadURL(ctx, repo, &before, "pipelines", pipelineUUID, "steps", stepUUID)
+	if err != nil {
+		return Step{}, err
+	}
+	var step Step
+	if err = c.sendUnchecked(ctx, http.MethodGet, target+"?fields=uuid,name,state", c.basicAuth, nil, &step); err != nil {
+		return Step{}, err
+	}
+	if !strings.EqualFold(strings.Trim(step.UUID, "{}"), strings.Trim(stepUUID, "{}")) {
+		return Step{}, errors.New("bitbucket returned a different pipeline step UUID")
+	}
+	if !step.CanResume() {
+		return Step{}, fmt.Errorf("pipeline step must be PENDING/PAUSED or PENDING/HALTED. Current state is %q", step.State.String())
+	}
+	return step, nil
+}
+
+func (c *Client) StartPipelineStep(ctx context.Context, repo string, before Repository, pipelineUUID, stepUUID string) error {
+	checkCtx, cancel := repositoryCheckContext(ctx)
+	defer cancel()
+	// The browser may have been open while the step was started elsewhere.
+	if _, err := c.GetResumablePipelineStep(checkCtx, repo, before, pipelineUUID, stepUUID); err != nil {
+		return err
+	}
+	if err := c.checkRepositoryIdentity(checkCtx, repo, before); err != nil {
+		return err
+	}
+	path := c.repoPath(before.UUID, "pipelines", pipelineUUID, "steps", stepUUID, "start")
+	return c.sendUnchecked(ctx, http.MethodPost, APIURL+path, c.basicAuth, nil, nil)
 }
 
 func (c *Client) ListSteps(ctx context.Context, repo, pipelineUUID string) ([]Step, error) {

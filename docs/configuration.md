@@ -35,6 +35,7 @@ the scopes required by the requested endpoint.
 | SSH repository links | `admin:repository:bitbucket`, `read:pipeline:bitbucket`, `write:ssh-key:bitbucket`. Add `delete:ssh-key:bitbucket` for replacement |
 | Pipeline, schedule, deployment and variable reads | `read:pipeline:bitbucket` |
 | Run or stop pipelines and manage schedules | `read:pipeline:bitbucket`, `write:pipeline:bitbucket`. Running a pipeline or adding a schedule checks Pipelines settings with `admin:repository:bitbucket`. Running a pipeline also resolves its ref with `read:repository:bitbucket` |
+| Resume a manual pipeline step | `read:pipeline:bitbucket`, `write:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks |
 | Set or delete pipeline variables | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket` |
 | Look up a deployment environment by name with `manage_deployments` | `read:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks |
 | Create, rename or delete deployment environments | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks. Creating an environment also checks Pipelines settings with `admin:repository:bitbucket` |
@@ -116,7 +117,7 @@ lists match exact names. Invalid arrays stop startup.
 | `BITBUCKET_ALLOWED_REPOS` | `["repo-a","repo-b"]` | Exact repository slugs, regardless of project |
 | `BITBUCKET_ALLOWED_PROJECTS` | `["APP","{01234567-89ab-cdef-0123-456789abcdef}"]` | Exact project keys or UUIDs in the workspace |
 | `BITBUCKET_ALLOWED_TOOLS` | `["get_pull_request","set_variable@repo-a","!delete_variable@repo-a"]` | [Tool rules](#repository-specific-tool-rules) |
-| `BITBUCKET_ALLOWED_REFS` | `["branch:main","tag:v1.2.0"]` | Refs for pipeline runs and schedule changes. A run's commit must belong to its selected ref |
+| `BITBUCKET_ALLOWED_REFS` | `["branch:main","tag:v1.2.0"]` | Refs for pipeline runs, manual step starts and schedule changes. A new run's commit must belong to its selected ref |
 
 A repository must match at least one entry when either the repository or
 project list is set. An empty list adds no repositories. With both lists
