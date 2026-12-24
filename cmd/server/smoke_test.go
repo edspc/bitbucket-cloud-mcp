@@ -80,11 +80,16 @@ func TestInstalledBinary(t *testing.T) {
 	foundHistory := false
 	foundComments := false
 	foundCommentWriter := false
+	foundPRWriter := false
 	for _, tool := range list.Tools {
-		if tool.Name == "create_pull_request_comment" {
-			foundCommentWriter = true
+		if tool.Name == "create_pull_request_comment" || tool.Name == "create_pull_request" {
+			if tool.Name == "create_pull_request" {
+				foundPRWriter = true
+			} else {
+				foundCommentWriter = true
+			}
 			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
-				t.Fatal("PR comment writer must be marked as a non-idempotent write")
+				t.Fatalf("%s must be marked as a non-idempotent write", tool.Name)
 			}
 		}
 		if tool.Name == "api_request" {
@@ -105,6 +110,9 @@ func TestInstalledBinary(t *testing.T) {
 	}
 	if !foundComments {
 		t.Fatal("PR comment reader is missing")
+	}
+	if !foundPRWriter {
+		t.Fatal("PR writer is missing")
 	}
 	if !foundCommentWriter {
 		t.Fatal("PR comment writer is missing")
@@ -149,7 +157,7 @@ func TestInstalledBinary(t *testing.T) {
 					t.Errorf("missing read tool: %s", name)
 				}
 			}
-			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "start_pipeline_step", "create_pull_request_comment"} {
+			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "start_pipeline_step", "create_pull_request", "create_pull_request_comment"} {
 				if found[name] {
 					t.Errorf("write-capable tool advertised: %s", name)
 				}

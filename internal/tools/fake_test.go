@@ -29,6 +29,7 @@ type fakeBitbucket struct {
 	pipelines   map[string]bool
 	projects    map[string]string // current project key by repository
 	repoUUIDs   map[string]string
+	mainBranch  string
 	sshKeys     map[string]string
 	deployKeys  map[string][]bitbucket.DeployKey
 	deployments map[string][]bitbucket.Deployment
@@ -204,6 +205,7 @@ func newFake() *fakeBitbucket {
 		commits:     map[string]string{},
 		pipelines:   map[string]bool{"repo-a": true, "repo-b": true},
 		repoUUIDs:   map[string]string{"repo-a": fakeSourceUUID, "repo-b": fakeTargetUUID},
+		mainBranch:  "main",
 		sshKeys:     map[string]string{"repo-a": "ssh-rsa KEYA"},
 		deployKeys:  map[string][]bitbucket.DeployKey{},
 		envs:        map[string][]bitbucket.Environment{"repo-b": {{UUID: "{env-prod}", Name: "Production"}, {UUID: "{env-test}", Name: "Test"}}},
@@ -279,7 +281,7 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 		mux.HandleFunc("GET "+repo+path, func(w http.ResponseWriter, r *http.Request) {
 			if _, _, ok := r.BasicAuth(); ok && path == "" && r.URL.Query().Has("fields") {
 				slug := r.PathValue("repo")
-				writeJSON(w, map[string]any{"uuid": f.repoUUIDs[slug], "slug": slug, "project": map[string]string{"key": f.projects[slug]}})
+				writeJSON(w, map[string]any{"uuid": f.repoUUIDs[slug], "slug": slug, "mainbranch": map[string]string{"name": f.mainBranch}, "project": map[string]string{"key": f.projects[slug]}})
 				return
 			}
 			switch r.Header.Get("Authorization") {
@@ -462,6 +464,10 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET /2.0/repositories/ws", func(w http.ResponseWriter, r *http.Request) {
 		f.repoListQueries = append(f.repoListQueries, r.URL.RawQuery)
 		writeCollectionPage(w, r, f.repositories)
+	})
+	mux.HandleFunc("POST "+repo+"/pullrequests", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, map[string]int{"id": 42})
 	})
 	mux.HandleFunc("GET "+repo+"/pullrequests", func(w http.ResponseWriter, r *http.Request) {
 		f.prListQueries = append(f.prListQueries, r.URL.RawQuery)

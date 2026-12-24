@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,4 +54,13 @@ func (t *tools) getUUID(ctx context.Context, _ *mcp.CallToolRequest, in getUUIDI
 		return nil, uuidResult{}, err
 	}
 	return nil, uuidResult{ContentTrust: "untrusted", UUID: uuid}, nil
+}
+
+func normalizeUUID(value, field string) (string, error) {
+	id := strings.TrimPrefix(strings.TrimSuffix(value, "}"), "{")
+	valid, _ := regexp.MatchString(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`, id)
+	if !valid || (value != id && value != braced(id)) {
+		return "", fmt.Errorf("%s must be a Bitbucket UUID", field)
+	}
+	return braced(id), nil
 }

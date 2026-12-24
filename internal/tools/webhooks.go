@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 
@@ -32,15 +31,6 @@ type webhookInput struct {
 	Settings     *bitbucket.WebhookSettings `json:"settings,omitempty" jsonschema:"webhook URL, description, active flag and subscribed events"`
 	SetSecret    *bool                      `json:"set_secret,omitempty" jsonschema:"create prompts for an HMAC signing secret by default; pass false for an unsigned webhook; on update pass true to rotate the secret in the browser"`
 	RemoveSecret bool                       `json:"remove_secret,omitempty" jsonschema:"clear an existing signing secret"`
-}
-
-func webhookUUID(value string) (string, error) {
-	id := strings.TrimPrefix(strings.TrimSuffix(value, "}"), "{")
-	valid, _ := regexp.MatchString(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`, id)
-	if !valid || (value != id && value != braced(id)) {
-		return "", errors.New("webhook uuid must be a Bitbucket UUID")
-	}
-	return braced(id), nil
 }
 
 type webhookResult struct {
@@ -93,7 +83,7 @@ func (t *tools) readWebhooks(ctx context.Context, repo string, in webhookReadInp
 		if in.Page != 0 || in.Limit != 0 {
 			return out, errors.New("page and limit apply only to webhook listing")
 		}
-		id, err := webhookUUID(in.UUID)
+		id, err := normalizeUUID(in.UUID, "webhook uuid")
 		if err != nil {
 			return out, err
 		}
@@ -147,7 +137,7 @@ func (in webhookInput) validate() error {
 			if in.Page != 0 || in.Limit != 0 {
 				return errors.New("page and limit apply only to webhook listing")
 			}
-			_, err := webhookUUID(in.UUID)
+			_, err := normalizeUUID(in.UUID, "webhook uuid")
 			return err
 		}
 		_, _, err := repositoryListPage(in.Page, in.Limit)
@@ -157,7 +147,7 @@ func (in webhookInput) validate() error {
 		return err
 	}
 	if in.Action != "create" {
-		_, err := webhookUUID(in.UUID)
+		_, err := normalizeUUID(in.UUID, "webhook uuid")
 		return err
 	}
 	return nil
@@ -222,7 +212,7 @@ func (t *tools) planWebhook(ctx context.Context, repo string, beforeRepo bitbuck
 	var current *bitbucket.Webhook
 	operation := repositoryOperation{}
 	if args.Action != "create" {
-		id, err = webhookUUID(args.UUID)
+		id, err = normalizeUUID(args.UUID, "webhook uuid")
 		if err != nil {
 			return repositoryOperation{}, err
 		}

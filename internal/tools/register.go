@@ -267,6 +267,11 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 	}, guarded(t, t.deleteSchedule))
 
 	registerTool(t, s, &mcp.Tool{
+		Name: "create_pull_request", Title: "Create a pull request", Annotations: write,
+		Description: "Open a pull request between branches of the same repository. Omit destination_branch for the repository's main branch. Optional reviewers are Bitbucket user UUIDs from get_uuid. Set draft or close_source_branch explicitly to enable them. Never include secrets in the title or description. Requires browser confirmation by default. Check list_pull_requests before retrying an ambiguous write.",
+	}, guarded(t, t.createPullRequest))
+
+	registerTool(t, s, &mcp.Tool{
 		Name:  "get_pull_request",
 		Title: "Get a pull request",
 		Description: "Get a pull request by its ID: title, description, state, author, the source branch with " +

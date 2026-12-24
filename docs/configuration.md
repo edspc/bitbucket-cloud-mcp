@@ -40,6 +40,7 @@ the scopes required by the requested endpoint.
 | Look up a deployment environment by name with `manage_deployments` | `read:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks |
 | Create, rename or delete deployment environments | `read:pipeline:bitbucket`, `admin:pipeline:bitbucket`, `read:repository:bitbucket` for identity checks. Creating an environment also checks Pipelines settings with `admin:repository:bitbucket` |
 | Link repositories by token | `admin:repository:bitbucket` to check Pipelines settings, `read:repository:bitbucket` for identity checks, `read:pipeline:bitbucket` and `admin:pipeline:bitbucket` for the destination variable |
+| Create a pull request | `read:pullrequest:bitbucket`, `write:pullrequest:bitbucket`, `read:repository:bitbucket` for repository identity and the main branch |
 | Pull request reads and comments | `read:pullrequest:bitbucket`. PR comparison lookups also use `read:repository:bitbucket` |
 | List or read webhooks | `read:webhook:bitbucket` |
 | Create, update or delete webhooks | `read:repository:bitbucket` and `read:webhook:bitbucket`. Add `write:webhook:bitbucket` for create or update and `delete:webhook:bitbucket` for delete |

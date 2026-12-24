@@ -729,6 +729,37 @@ year (`0 0 2 * * ? *` runs at 02:00 UTC every day).
 
 ## Pull requests
 
+### Creating a pull request
+
+`create_pull_request` opens a PR between branches of the same repository.
+Pass `repo`, `title` and `source_branch`. Omit `destination_branch` to use
+the repository's main branch. Approval shows the resolved branch and repository
+UUID. A change to either during review requires fresh approval. Optional `description` accepts
+Markdown. Keep secrets out of the title and description.
+
+`reviewers` accepts up to 100 distinct Bitbucket user UUIDs, with or without
+braces. Use `get_uuid` with `user` to look up an Atlassian account ID.
+Both `draft` and `close_source_branch` default to false. The latter requests
+deletion of the source branch when the PR merges.
+
+```json
+{
+  "repo": "my-repo",
+  "source_branch": "feature/search",
+  "destination_branch": "main",
+  "title": "Add repository search",
+  "description": "Review the **pagination** changes.",
+  "reviewers": ["{01234567-89ab-cdef-0123-456789abcdef}"],
+  "draft": true,
+  "close_source_branch": true
+}
+```
+
+By default, review the arguments in the browser before submission.
+Success returns `status: "created"`, `pull_request` (the numeric ID) and `url`.
+Declining returns `status: "cancelled"`. If the result is unclear, check
+`list_pull_requests` with the same branches before retrying.
+
 ### Reading comments
 
 `list_pull_request_comments` reads general comments, inline comments and replies
