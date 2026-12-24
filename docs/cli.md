@@ -1,6 +1,6 @@
 # CLI
 
-`bitbucket-cloud-mcp --version` prints `bitbucket-cloud-mcp 0.10.0` and exits.
+`bitbucket-cloud-mcp --version` prints `bitbucket-cloud-mcp 0.11.0` and exits.
 `--help` or `-h` prints usage. Both commands work before loading configuration
 or credentials.
 
