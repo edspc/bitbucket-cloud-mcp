@@ -85,12 +85,13 @@ func (c *Client) prepareAPIRequest(in APIRequest, secrets map[string]string) (*u
 			query.Add(key, value)
 		}
 	}
+	redact := c.credentialRedactor(nil)
 	for key := range query {
-		if sensitiveAPIField(key) || c.redactAPICredentials(key) != key {
+		if sensitiveAPIField(key) || redact(key) != key {
 			return nil, nil, errors.New("credentials must not be supplied in query parameters")
 		}
 		for _, value := range query[key] {
-			if c.redactAPICredentials(value) != value {
+			if redact(value) != value {
 				return nil, nil, errors.New("server credentials must not be supplied in query parameters")
 			}
 		}
@@ -118,7 +119,7 @@ func (c *Client) prepareAPIRequest(in APIRequest, secrets map[string]string) (*u
 	if len(body)+len(u.String()) > maxAPIRequestBytes {
 		return nil, nil, errors.New("API request must be at most 64 KiB")
 	}
-	if c.redactAPICredentials(u.String()) != u.String() || c.redactAPICredentials(u.Path) != u.Path || c.redactAPICredentials(string(body)) != string(body) {
+	if redact(u.String()) != u.String() || redact(u.Path) != u.Path || redact(string(body)) != string(body) {
 		return nil, nil, errors.New("server credentials must not be supplied in API paths, parameters or bodies")
 	}
 	return u, body, nil
@@ -163,22 +164,27 @@ func (c *Client) DoAPIRequestWithSecrets(ctx context.Context, in APIRequest, sec
 		if errors.Is(err, context.DeadlineExceeded) {
 			return APIResponse{}, context.DeadlineExceeded
 		}
+		var authErr *APIError
+		if errors.As(err, &authErr) {
+			return APIResponse{}, authErr
+		}
 		return APIResponse{}, errors.New("bitbucket API request failed; transport details withheld")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	redact := c.credentialRedactor(resp)
 	webhook := isWebhookAPIPath(u.Path)
 	if resp.StatusCode >= 300 {
 		if len(secrets) != 0 {
 			return APIResponse{}, &APIError{Method: in.Method, Path: u.Path, Status: resp.StatusCode, detailsWithheld: true}
 		}
 		err := newAPIError(in.Method, u.Path, resp)
-		err.Message = c.redactAPICredentials(err.Message)
+		err.Message = redact(err.Message)
 		return APIResponse{}, err
 	}
 	if len(secrets) != 0 {
 		return APIResponse{Status: resp.StatusCode, ResponseWithheld: true}, nil
 	}
-	out := APIResponse{Status: resp.StatusCode, ContentType: c.redactAPICredentials(resp.Header.Get("Content-Type"))}
+	out := APIResponse{Status: resp.StatusCode, ContentType: redact(resp.Header.Get("Content-Type"))}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil || len(data) > maxAPIResponseBytes {
 		return APIResponse{}, fmt.Errorf("bitbucket returned HTTP %d but its response is unreadable or exceeds 40 KiB; reduce pagelen or fields for reads; do not repeat writes without checking their outcome", resp.StatusCode)
@@ -192,7 +198,7 @@ func (c *Client) DoAPIRequestWithSecrets(ctx context.Context, in APIRequest, sec
 		if err = decoder.Decode(&out.Body); err != nil {
 			return APIResponse{}, errors.New("invalid Bitbucket JSON response")
 		}
-		out.Body = c.redactAPIValue(out.Body, webhook)
+		out.Body = redactAPIValue(out.Body, webhook, redact)
 	} else {
 		if strings.Contains(strings.ToLower(out.ContentType), "json") {
 			return APIResponse{}, fmt.Errorf("bitbucket returned HTTP %d with invalid JSON; response withheld; check the outcome before repeating writes", resp.StatusCode)
@@ -203,7 +209,7 @@ func (c *Client) DoAPIRequestWithSecrets(ctx context.Context, in APIRequest, sec
 		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 			return APIResponse{}, fmt.Errorf("bitbucket returned HTTP %d with a binary response; binary downloads are unsupported", resp.StatusCode)
 		}
-		out.Text = c.redactAPICredentials(string(data))
+		out.Text = redact(string(data))
 	}
 	return out, nil
 }
@@ -213,7 +219,7 @@ func sensitiveAPIField(name string) bool {
 	return strings.Contains(name, "token") || strings.Contains(name, "password") || strings.Contains(name, "secret") || strings.Contains(name, "privatekey") || name == "authorization" || name == "cookie" || name == "credentials"
 }
 
-func (c *Client) redactAPIValue(value any, webhook bool) any {
+func redactAPIValue(value any, webhook bool, redact func(string) string) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
@@ -229,7 +235,7 @@ func (c *Client) redactAPIValue(value any, webhook bool) any {
 					child = public
 				}
 			}
-			out[c.redactAPICredentials(key)] = c.redactAPIValue(child, webhook)
+			out[redact(key)] = redactAPIValue(child, webhook, redact)
 		}
 		if urlRedacted {
 			out["url_redacted"] = true
@@ -238,18 +244,34 @@ func (c *Client) redactAPIValue(value any, webhook bool) any {
 		return out
 	case []any:
 		for i := range v {
-			v[i] = c.redactAPIValue(v[i], webhook)
+			v[i] = redactAPIValue(v[i], webhook, redact)
 		}
 	case string:
-		return c.redactAPICredentials(v)
+		return redact(v)
 	}
 	return value
 }
 
-func (c *Client) redactAPICredentials(text string) string {
-	if c.cfg.Token == "" {
-		return text
+// Keep the token used on the wire even if another call has since refreshed it.
+func (c *Client) credentialRedactor(resp *http.Response) func(string) string {
+	var pairs []string
+	add := func(secret string) {
+		if secret != "" {
+			pairs = append(pairs, secret, "[REDACTED]")
+		}
 	}
-	basic := base64.StdEncoding.EncodeToString([]byte(c.cfg.Email + ":" + c.cfg.Token))
-	return strings.NewReplacer(c.cfg.Token, "[REDACTED]", basic, "[REDACTED]").Replace(text)
+	sent := responseBearer(resp)
+	add(sent)
+	if c.oauth != nil {
+		if token := c.oauth.token.Load(); token != nil && token.AccessToken != sent {
+			add(token.AccessToken)
+		}
+	}
+	for _, pair := range [][2]string{{c.cfg.Email, c.cfg.Token}, {c.cfg.OAuthClientID, c.cfg.OAuthClientSecret}} {
+		if pair[1] != "" {
+			add(pair[1])
+			add(base64.StdEncoding.EncodeToString([]byte(pair[0] + ":" + pair[1])))
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace
 }

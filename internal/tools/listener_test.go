@@ -67,3 +67,21 @@ func TestListenerFailureDoesNotConsumeSlot(t *testing.T) {
 		t.Fatal("failed listener consumed a slot")
 	}
 }
+
+func TestGatewayPageLimit(t *testing.T) {
+	rt := NewRuntime()
+	for i := range maxPendingPages + 1 {
+		f := newFake()
+		cs := connectRetryingItself(t, f)
+		f.tools.Runtime = rt
+		args := map[string]any{"repo": "repo-a", "branch": "main"}
+		result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "run_pipeline", Arguments: args})
+		if err != nil || result.IsError != (i == maxPendingPages) {
+			t.Fatalf("gateway page %d: %+v, %v", i, result, err)
+		}
+		if !result.IsError {
+			id := result.RequestState
+			t.Cleanup(func() { f.tools.takePending(id).close() })
+		}
+	}
+}

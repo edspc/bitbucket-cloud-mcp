@@ -32,7 +32,7 @@ type pendingSecrets struct {
 	stop           func() // closes the page; safe to call more than once
 	timer          *time.Timer
 	tool           string
-	session        *mcp.ServerSession
+	owner          secretOwner
 	retainedValues map[string]string // secrets collected before a repository preflight
 	requestPacer   *bitbucket.RequestPacer
 }
@@ -55,11 +55,12 @@ func (t *tools) claimSecrets(req *mcp.CallToolRequest, in any) (*pendingSecrets,
 		}
 		return nil, nil
 	}
-	p := t.takePending(req.Params.RequestState)
+	owner := t.owner(req.Session)
+	p := t.popPending(req.Params.RequestState, &owner)
 	if p == nil {
 		return nil, errors.New("the secret page for this call has expired or is unknown; call the tool again; nothing changed")
 	}
-	if p.tool != req.Params.Name || p.session != req.Session || !reflect.DeepEqual(p.in, in) {
+	if p.tool != req.Params.Name || !reflect.DeepEqual(p.in, in) {
 		p.stop()
 		return nil, errors.New("the secret page was opened for different arguments; call the tool again; nothing changed")
 	}
@@ -122,7 +123,7 @@ func (t *tools) askSecretsRetaining(ctx context.Context, req *mcp.CallToolReques
 	}
 	id := rand.Text()
 	// The page closes by itself if the call never comes back.
-	t.pending[id] = &pendingSecrets{in: in, page: page, stop: stop, tool: req.Params.Name, session: req.Session, retainedValues: values,
+	t.pending[id] = &pendingSecrets{in: in, page: page, stop: stop, tool: req.Params.Name, owner: t.owner(req.Session), retainedValues: values,
 		requestPacer: bitbucket.RequestPacerFrom(ctx),
 		timer: time.AfterFunc(time.Until(info.Until), func() {
 			if t.takePending(id) != nil {
@@ -153,9 +154,15 @@ func (t *tools) askSecretsRetaining(ctx context.Context, req *mcp.CallToolReques
 	}, nil
 }
 
-func (t *tools) takePending(id string) *pendingSecrets {
+func (t *tools) takePending(id string) *pendingSecrets { return t.popPending(id, nil) }
+
+func (t *tools) popPending(id string, owner *secretOwner) *pendingSecrets {
 	t.mu.Lock()
 	p := t.pending[id]
+	if p != nil && owner != nil && p.owner != *owner {
+		t.mu.Unlock()
+		return nil
+	}
 	delete(t.pending, id)
 	t.mu.Unlock()
 	if p != nil {

@@ -24,13 +24,16 @@ const (
 const maxErrorBody = 64 << 10
 
 type Config struct {
-	Workspace       string
-	Email           string
-	Token           string
-	RequestInterval time.Duration
+	OAuthClientID     string
+	OAuthClientSecret string
+	Workspace         string
+	Email             string
+	Token             string
+	RequestInterval   time.Duration
 }
 
 type Client struct {
+	oauth           *oauthCache
 	http            *http.Client
 	cfg             Config
 	pacer           *RequestPacer
@@ -44,6 +47,9 @@ func New(httpClient *http.Client, cfg Config) *Client {
 	hc := *httpClient
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{http: &hc, cfg: cfg}
+	if cfg.OAuthClientID != "" || cfg.OAuthClientSecret != "" {
+		c.oauth = &oauthCache{refresh: make(chan struct{}, 1)}
+	}
 	if cfg.RequestInterval > 0 {
 		c.pacer = NewRequestPacer(cfg.RequestInterval)
 	}
@@ -80,12 +86,34 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("bitbucket %s %s: %d: %s", e.Method, e.Path, e.Status, msg)
 }
 
-func newAPIError(method, path string, resp *http.Response) *APIError {
+func apiStatus(method, path string, resp *http.Response) *APIError {
 	apiErr := &APIError{Method: method, Path: path, Status: resp.StatusCode}
-	if resp.StatusCode == http.StatusTooManyRequests {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
 		apiErr.RetryAfter, apiErr.retrySource = rateLimitWait(resp.Header, time.Now())
 		apiErr.requestsPerHour, apiErr.rateLimitResource = reportedRateLimit(resp.Header)
+		if token := responseBearer(resp); token != "" && strings.Contains(apiErr.rateLimitResource, token) {
+			apiErr.rateLimitResource = ""
+		}
+	case http.StatusServiceUnavailable:
+		apiErr.RetryAfter = retryAfterWait(resp.Header.Get("Retry-After"), time.Now())
 	}
+	return apiErr
+}
+
+func responseBearer(resp *http.Response) string {
+	if resp == nil || resp.Request == nil {
+		return ""
+	}
+	token, ok := strings.CutPrefix(resp.Request.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return token
+}
+
+func newAPIError(method, path string, resp *http.Response) *APIError {
+	apiErr := apiStatus(method, path, resp)
 	if isWebhookAPIPath(path) {
 		return apiErr // Upstream webhook errors can echo the full target URL.
 	}
@@ -96,6 +124,9 @@ func newAPIError(method, path string, resp *http.Response) *APIError {
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, maxErrorBody)).Decode(&payload) == nil {
 		apiErr.Message = payload.Error.Message
+		if token := responseBearer(resp); token != "" {
+			apiErr.Message = strings.ReplaceAll(apiErr.Message, token, "[REDACTED]")
+		}
 	}
 	return apiErr
 }
@@ -125,7 +156,12 @@ func (c *Client) repoWebURL(repo string, parts ...string) string {
 	return WebURL + escapedPath(append([]string{c.cfg.Workspace, repo}, parts...)...)
 }
 
-func (c *Client) basicAuth(req *http.Request) { req.SetBasicAuth(c.cfg.Email, c.cfg.Token) }
+func (c *Client) basicAuth(req *http.Request) {
+	// OAuth is resolved at dispatch under the approval deadline.
+	if c.oauth == nil {
+		req.SetBasicAuth(c.cfg.Email, c.cfg.Token)
+	}
+}
 
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
 	return c.send(ctx, method, APIURL+path, c.basicAuth, in, out)
@@ -177,7 +213,8 @@ func (c *Client) sendUnchecked(ctx context.Context, method, rawURL string, auth 
 	}
 	resp, err := c.do(req)
 	if err != nil {
-		if sensitive {
+		var authErr *APIError
+		if sensitive && (!errors.As(err, &authErr) || authErr.Path != oauthTokenPath) {
 			// A transport or proxy error can also reflect headers or a request body.
 			switch {
 			case errors.Is(err, context.Canceled):

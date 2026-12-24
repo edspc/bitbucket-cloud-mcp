@@ -49,10 +49,10 @@ func TestCommandLine(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"stdio", nil, false, "", false},
+		{"defaults", nil, false, "", false},
 		{"read-only", []string{"--read-only"}, false, "", false},
-		{"version", []string{"--version"}, true, "bitbucket-cloud-mcp " + version + "\n", false},
-		{"help", []string{"--help"}, true, "Usage: bitbucket-cloud-mcp", false},
+		{"version", []string{"--version"}, true, binaryName + " " + version + "\n", false},
+		{"help", []string{"--help"}, true, "Usage: " + binaryName + transportArgs, false},
 		{"short help", []string{"-h"}, true, "Usage:", false},
 		{"repository or project", []string{"--help"}, true, "either list allows a repository", false},
 		{"unknown", []string{"--unknown"}, true, "", true},
@@ -85,5 +85,28 @@ func TestWebhookURLRedactionFlag(t *testing.T) {
 		if _, handled, err = commandLine([]string{"--webhook-url-redaction=" + invalid}, &out); !handled || err == nil {
 			t.Fatalf("invalid mode %q was accepted", invalid)
 		}
+	}
+}
+
+func TestOAuthConfiguration(t *testing.T) {
+	values := map[string]string{"BITBUCKET_WORKSPACE": "ws", "BITBUCKET_OAUTH_CLIENT_ID": "key", "BITBUCKET_OAUTH_CLIENT_SECRET": "hidden"}
+	lookup := func(name string) (string, bool) { value, ok := values[name]; return value, ok }
+	cfg, err := configFromLookup(lookup)
+	if err != nil || cfg.OAuthClientID != "key" || cfg.OAuthClientSecret != "hidden" || cfg.Email != "" || cfg.Token != "" {
+		t.Fatal("OAuth should work without Basic credentials")
+	}
+	values["BITBUCKET_EMAIL"] = "email"
+	values["BITBUCKET_API_TOKEN"] = "token"
+	cfg, err = configFromLookup(lookup)
+	if err != nil || cfg.Email != "" || cfg.Token != "" || cfg.OAuthClientID != "key" {
+		t.Fatal("OAuth should override saved Basic credentials")
+	}
+	for _, key := range []string{"BITBUCKET_OAUTH_CLIENT_SECRET", "BITBUCKET_OAUTH_CLIENT_ID", "BITBUCKET_WORKSPACE"} {
+		saved := values[key]
+		delete(values, key)
+		if _, err = configFromLookup(lookup); err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "hidden") {
+			t.Fatalf("missing %s: %v", key, err)
+		}
+		values[key] = saved
 	}
 }

@@ -38,6 +38,14 @@ BITBUCKET_EMAIL = "<atlassian-email>"
 BITBUCKET_API_TOKEN = "op://<vault>/<item>/<field>"
 ```
 
+For [OAuth client credentials](configuration.md#oauth-client-credentials), keep
+`BITBUCKET_WORKSPACE` and replace the email and API token lines with these references.
+
+```toml
+BITBUCKET_OAUTH_CLIENT_ID = "op://<vault>/<consumer>/key"
+BITBUCKET_OAUTH_CLIENT_SECRET = "op://<vault>/<consumer>/secret"
+```
+
 ## Check the connection
 
 Use `codex mcp list` to check registration. Open a new session and use

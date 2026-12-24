@@ -43,7 +43,8 @@ and gathers Go and dependency license notices for the release notes.
 The [GoReleaser configuration](../.goreleaser.yaml) builds macOS and Linux
 executables for amd64 and arm64 with `CGO_ENABLED=0`. The build strips
 debug symbols and uses 16-byte function alignment. GitHub serves the raw
-executables as `bitbucket-cloud-mcp-{darwin,linux}-{arm64,amd64}`.
+executables as `bitbucket-cloud-mcp-{darwin,linux}-{arm64,amd64}` for stdio
+and `bitbucket-cloud-mcp-http-{darwin,linux}-{arm64,amd64}` for HTTP.
 Use `dist/artifacts.json` to map local paths to those asset names.
 
 The [Homebrew tap](https://github.com/edspc/homebrew-extended/blob/main/Formula/bitbucket-cloud-mcp.rb)

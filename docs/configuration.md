@@ -1,6 +1,14 @@
 # Configuration
 
-Set these values in the server's environment or in [macOS Keychain](#macos-keychain-setup).
+Set `BITBUCKET_WORKSPACE` for all modes. Choose [OAuth client credentials](#oauth-client-credentials),
+[per-user HTTP](http.md#bifrost-per-user-oauth) or the API token settings below.
+
+Both HTTP modes require a separate `BITBUCKET_MCP_HTTP_TOKEN`.
+See [Streamable HTTP](http.md) for the headers and gateway configuration.
+
+## API token
+
+Set these values in the environment or in [macOS Keychain](#macos-keychain-setup).
 
 | Variable | Value |
 | --- | --- |
@@ -17,6 +25,30 @@ Provide the token only to this MCP server, using Keychain or a secret manager
 that resolves it at launch. Avoid storing the token in client configuration
 or exporting it from a shell profile shared by the MCP client. The
 [Claude Code setup](claude-code.md) shows how to use a 1Password reference.
+
+## OAuth client credentials
+
+Create a private [Bitbucket OAuth consumer](https://developer.atlassian.com/cloud/bitbucket/oauth-2/)
+in your workspace. Grant only the permissions needed by the enabled tools.
+Set these environment variables on the MCP process via a secret manager.
+
+| Variable | Value |
+| --- | --- |
+| `BITBUCKET_WORKSPACE` | Workspace slug |
+| `BITBUCKET_OAUTH_CLIENT_ID` | Consumer Key |
+| `BITBUCKET_OAUTH_CLIENT_SECRET` | Consumer Secret |
+
+Setting either OAuth variable requires both. They override email and API token
+settings, including saved Keychain values. Unset both to restore Basic auth.
+The macOS `configure` command still manages API token credentials.
+
+Start the executable normally for stdio or see [HTTP setup](http.md).
+The first API call obtains a bearer token via `client_credentials`. The process
+shares it in memory across calls and renews it before expiry. An API 401
+invalidates that token for the next call without replaying the rejected request.
+All callers act as the consumer owner. OAuth permissions are configured on the
+consumer and use [OAuth scopes](https://developer.atlassian.com/cloud/bitbucket/scopes-for-oauth-2-3LO-and-forge-apps/).
+The granular permissions below apply to API tokens.
 
 ## API token scopes
 

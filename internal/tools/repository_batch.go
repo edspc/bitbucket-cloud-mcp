@@ -415,7 +415,7 @@ func (t *tools) applyRepositoryBatch(ctx, checkCtx context.Context, req *mcp.Cal
 			if i > 0 || result != (repositoryActionResult{}) {
 				out.Status = "partial"
 			}
-			return &mcp.CallToolResult{IsError: true}, out, nil
+			return failedBatch(out), out, nil
 		}
 		entry.Status = "completed"
 		if hook := operation.approval.Webhook; hook != nil && hook.Action == "create" && result.Webhook != nil {

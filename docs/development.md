@@ -6,13 +6,14 @@ for MCP.
 
 | Task | Command |
 | --- | --- |
-| Run from source | `go run ./cmd/server` |
-| Build the executable | `make build` writes `bin/bitbucket-cloud-mcp` |
+| Run stdio from source | `go run ./cmd/server` |
+| Run HTTP from source | `go run -tags=httpserver ./cmd/server` |
+| Build both executables | `make build` writes `bin/bitbucket-cloud-mcp` and `bin/bitbucket-cloud-mcp-http` |
 | Lint | `make lint` |
 | Race tests | `make test` |
-| Executable smoke test | `make smoke` starts the server and lists tools offline |
+| Stdio smoke test | `make smoke` starts the server and lists tools offline |
 | Snyk | `make snyk` scans dependencies and code |
-| OSV | `make osv` scans module versions and the Go runtime linked into the executable |
+| OSV | `make osv` scans module versions and the Go runtime linked into both executables |
 
 See the [installation guide](../README.md#build-from-source) for `make install`,
 [Releases](releases.md#build-locally) for release builds and the

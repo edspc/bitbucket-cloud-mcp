@@ -36,7 +36,9 @@ If the server reports another tab opened it and you did not open one, decline
 the call. Once the form is submitted, reloading the tab only shows that the
 server received it.
 
-Approval is tied to the tool, arguments and MCP session. The page closes after
+Approval is tied to the tool, arguments and MCP session. For
+[stateless HTTP](http.md#session-and-request-limits), the authenticated
+credential replaces the session binding. The page closes after
 submission, cancellation, completion of the call or 10 minutes. Retry the tool
 for a fresh page after expiration. At most three pages can accept input at once.
 A closed page retains its local listener until one minute after the original

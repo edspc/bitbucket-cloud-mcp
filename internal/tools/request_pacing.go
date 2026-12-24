@@ -30,7 +30,7 @@ func (t *tools) paceRequests(ctx context.Context, req *mcp.CallToolRequest, in a
 	var pacer *bitbucket.RequestPacer
 	if _, retry := req.Params.InputResponses[secretsInputID]; retry {
 		t.mu.Lock()
-		if pending := t.pending[req.Params.RequestState]; pending != nil && pending.tool == req.Params.Name && pending.session == req.Session {
+		if pending := t.pending[req.Params.RequestState]; pending != nil && pending.tool == req.Params.Name && pending.owner == t.owner(req.Session) {
 			pacer = pending.requestPacer
 		}
 		t.mu.Unlock()

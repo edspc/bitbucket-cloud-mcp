@@ -29,16 +29,26 @@ type tools struct {
 	secretWait   time.Duration
 	pollInterval time.Duration
 	// watchLifetime bounds how long a subscribed pipeline is polled.
-	watchLifetime  time.Duration
-	mu             sync.Mutex
-	repoMutations  map[string]*repositoryMutation
-	sourceFile     sourceFileCache
-	pending        map[string]*pendingSecrets // by elicitation ID, until the call comes back
-	sessionSecrets map[*mcp.ServerSession]map[string]storedSecret
-	openPages      int                       // pending pages plus pages a call is waiting on
-	pageListeners  int                       // includes closed pages until their listener shuts down
-	watches        map[string]*pipelineWatch // by resource URI
-	watchCalls     int                       // watch_pipeline calls in progress
+	watchLifetime time.Duration
+	*Runtime
+	statelessID string
+	sourceFile  sourceFileCache
+	watches     map[string]*pipelineWatch
+	watching    map[*mcp.ServerSession]bool
+}
+
+// Runtime shares process limits and repository locks across HTTP clients.
+// Credentials, file contents and subscriptions stay on the individual server.
+type Runtime struct {
+	mu                                   sync.Mutex
+	repoMutations                        map[string]*repositoryMutation
+	pending                              map[string]*pendingSecrets
+	sessionSecrets                       map[secretOwner]map[string]storedSecret
+	openPages, pageListeners, watchCalls int
+}
+
+func NewRuntime() *Runtime {
+	return &Runtime{pending: make(map[string]*pendingSecrets), sessionSecrets: make(map[secretOwner]map[string]storedSecret)}
 }
 
 // statusResult is the outcome of a tool that changes something.
@@ -49,10 +59,15 @@ type statusResult struct {
 
 // NewServer returns the MCP server with all tools; its background work stops with ctx.
 func NewServer(ctx context.Context, impl *mcp.Implementation, bb *bitbucket.Client, log *slog.Logger, policy Policy) *mcp.Server {
+	return NewRuntime().Server(ctx, impl, bb, log, policy, "")
+}
+
+// Server takes a nonempty credential fingerprint only for stateless HTTP.
+func (rt *Runtime) Server(ctx context.Context, impl *mcp.Implementation, bb *bitbucket.Client, log *slog.Logger, policy Policy, statelessID string) *mcp.Server {
 	serve := func(h http.Handler, until time.Time) (string, <-chan struct{}, error) {
 		return serveLocal(log, h, until)
 	}
-	return newServer(impl, &tools{ctx: ctx, bb: bb, log: log, policy: policy, serve: serve, openBrowser: openSystemBrowser, secretWait: secretWait,
+	return newServer(impl, &tools{Runtime: rt, statelessID: statelessID, ctx: ctx, bb: bb, log: log, policy: policy, serve: serve, openBrowser: openSystemBrowser, secretWait: secretWait,
 		pollInterval: pollInterval, watchLifetime: watchLifetime})
 }
 
@@ -63,8 +78,10 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 		t.pollInterval *= 2
 	}
 	t.pageTemplate = template.Must(template.New("page").Parse(secretPageHTML))
-	t.pending = map[string]*pendingSecrets{}
-	t.sessionSecrets = make(map[*mcp.ServerSession]map[string]storedSecret)
+	if t.Runtime == nil {
+		t.Runtime = NewRuntime()
+	}
+	t.watching = make(map[*mcp.ServerSession]bool)
 	t.watches = map[string]*pipelineWatch{}
 	s := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: manualStepNotice, SubscribeHandler: t.subscribe, UnsubscribeHandler: t.unsubscribe})
 	t.server = s
@@ -77,7 +94,7 @@ func newServer(impl *mcp.Implementation, t *tools) *mcp.Server {
 		}, guarded(t, t.apiRequest))
 		registerTool(t, s, &mcp.Tool{
 			Name: "store_secret", Title: "Store an API secret for this MCP session",
-			Description: "Ask the user to enter a secret on the local browser page. Returns an opaque secret_ref for later api_request declarations in the same session. The value stays in memory until the session closes.",
+			Description: "Ask the user to enter a secret on the local browser page. Returns an opaque secret_ref for later api_request declarations in the same session. The value stays in memory until the session closes. On stateless HTTP the reference expires after 15 minutes and requires the same credential.",
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), IdempotentHint: false},
 		}, guarded(t, t.storeSecret))
 	}

@@ -1,8 +1,11 @@
+//go:build !httpserver
+
 package main
 
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +16,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestStdioRejectsHTTPFlags(t *testing.T) {
+	for _, args := range [][]string{{"--http"}, {"--per-user-oauth"}, {"--http-addr", "localhost:8081"}} {
+		if _, _, err := commandLine(args, io.Discard); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
 
 // Exercise the executable, including its stdout framing and process shutdown, as installed
 // by a package manager. Fake credentials and deny-all policies keep this check offline.
@@ -124,7 +135,7 @@ func TestInstalledBinary(t *testing.T) {
 		t.Run("read-only/"+mode, func(t *testing.T) {
 			cmd := exec.CommandContext(ctx, binary)
 			cmd.Env = append(append([]string{}, env...),
-				"BITBUCKET_WORKSPACE=offline-test", "BITBUCKET_EMAIL=test@example.invalid", "BITBUCKET_API_TOKEN=not-a-real-token",
+				"BITBUCKET_WORKSPACE=offline-test", "BITBUCKET_OAUTH_CLIENT_ID=key", "BITBUCKET_OAUTH_CLIENT_SECRET=not-a-real-secret",
 				"BITBUCKET_ENABLE_API_PROXY=true", `BITBUCKET_ALLOWED_TOOLS=["*"]`)
 			if mode == "flag" {
 				cmd.Args = append(cmd.Args, "--read-only")

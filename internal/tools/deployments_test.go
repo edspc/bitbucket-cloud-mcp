@@ -205,7 +205,7 @@ func TestManageDeploymentBatchConfirmsAllItemsAndReportsPartialFailure(t *testin
 	params.RequestState = first.RequestState
 	params.InputResponses = mcp.InputResponseMap{secretsInputID: &mcp.ElicitResult{Action: "accept"}}
 	res, err := cs.CallTool(t.Context(), params)
-	if err != nil || !res.IsError || deletes != 1 {
+	if err != nil || !res.IsError || deletes != 1 || res.StructuredContent == nil || len(res.Content) != 1 {
 		t.Fatalf("expected delete to fail after creation: %+v, %v", res, err)
 	}
 	out := decodeResult[deploymentBatchResult](t, res.Content[0].(*mcp.TextContent).Text)

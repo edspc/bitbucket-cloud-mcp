@@ -69,10 +69,7 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	retryRead := ctx.Value(batchRetriesKey{}) == true && req.Method == http.MethodGet &&
 		req.Body == nil && inAPI(req.URL.String())
 	for attempt := 0; ; attempt++ {
-		if err := waitForRequestSlot(waitCtx, c.pacer, RequestPacerFrom(ctx)); err != nil {
-			return nil, err
-		}
-		resp, err := c.http.Do(req)
+		resp, err := c.dispatch(waitCtx, req)
 		if err != nil || !retryRead || resp.StatusCode != http.StatusTooManyRequests {
 			return resp, err
 		}
@@ -104,6 +101,10 @@ func RetryBatchWrite[T any](ctx context.Context, apply func(context.Context) (T,
 		result, err := apply(ctx)
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+			return result, err
+		}
+		// An OAuth refresh can fail during verification after a successful write.
+		if apiErr.Path == oauthTokenPath {
 			return result, err
 		}
 		switch apiErr.Method {

@@ -15,7 +15,7 @@ import (
 )
 
 func TestRepositoryMutationWaitIsScopedAndCancelable(t *testing.T) {
-	server := &tools{}
+	server := &tools{Runtime: NewRuntime()}
 	unlock, err := server.lockRepositoryMutation(t.Context(), "repo-a")
 	if err != nil {
 		t.Fatal(err)

@@ -222,7 +222,7 @@ func waitForWatchPoll(ctx context.Context, delay, heartbeat time.Duration, notif
 
 // checkPollingSlot fails when maxPolling pipelines are already polled; t.mu must be held.
 func (t *tools) checkPollingSlot() error {
-	if len(t.watches)+t.watchCalls >= maxPolling {
+	if t.watchCalls >= maxPolling {
 		return fmt.Errorf("%d pipelines are already polled for their status, by subscriptions or watch_pipeline calls, "+
 			"which reaches the server's concurrency limit; wait for one to finish, unsubscribe, or use get_pipeline", maxPolling)
 	}

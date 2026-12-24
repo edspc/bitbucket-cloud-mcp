@@ -12,17 +12,19 @@ import (
 const version = "0.11.0"
 
 type serverOptions struct {
+	transportOptions
 	readOnly            bool
 	webhookURLRedaction string
 	requestIntervalMS   string
 }
 
-// Informational commands exit before loading credentials or starting the stdio protocol.
+// Informational commands exit before loading credentials or starting the server.
 func commandLine(args []string, out io.Writer) (serverOptions, bool, error) {
 	var options serverOptions
 	if len(args) != 1 || args[0] != "--version" && args[0] != "--help" && args[0] != "-h" {
-		flags := flag.NewFlagSet("bitbucket-cloud-mcp", flag.ContinueOnError)
+		flags := flag.NewFlagSet(binaryName, flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
+		transportFlags(flags, &options.transportOptions)
 		flags.BoolVar(&options.readOnly, "read-only", false, "")
 		flags.Func("request-interval-ms", "", func(value string) error {
 			if _, err := parseRequestInterval(value); err != nil {
@@ -49,13 +51,12 @@ func commandLine(args []string, out io.Writer) (serverOptions, bool, error) {
 	var err error
 	switch args[0] {
 	case "--version":
-		_, err = fmt.Fprintf(out, "bitbucket-cloud-mcp %s\n", version)
+		_, err = fmt.Fprintf(out, "%s %s\n", binaryName, version)
 	case "--help", "-h":
-		_, err = io.WriteString(out, `Usage: bitbucket-cloud-mcp [--read-only] [--webhook-url-redaction MODE] [--request-interval-ms MS]
-       bitbucket-cloud-mcp configure | --help | --version
+		_, err = io.WriteString(out, `Usage: `+binaryName+transportArgs+` [--read-only] [--webhook-url-redaction MODE] [--request-interval-ms MS]
+       `+binaryName+` configure | --help | --version
 
-Run with the server options above to serve MCP over stdin/stdout.
-The MCP client starts this process; no background service is needed.
+`+transportHelp+`
 
 configure edits one saved setting or runs full setup, saving to macOS Keychain.
 The API token is hidden; configure requires a terminal.
@@ -63,6 +64,12 @@ Environment variables override saved Keychain parameters.
 
 Required configuration parameters for MCP mode:
   BITBUCKET_WORKSPACE   Workspace slug
+
+Bitbucket credentials for shared access (set both for OAuth):
+  BITBUCKET_OAUTH_CLIENT_ID       OAuth consumer key
+  BITBUCKET_OAUTH_CLIENT_SECRET   OAuth consumer secret
+
+Alternatively, omit both OAuth variables for Basic authentication:
   BITBUCKET_EMAIL       Atlassian account email
   BITBUCKET_API_TOKEN   Bitbucket API token; supply through a secret manager
 

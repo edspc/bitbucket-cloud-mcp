@@ -456,7 +456,7 @@ func TestReadPipelineResource(t *testing.T) {
 func TestEndedPollerKeepsNewerWatch(t *testing.T) {
 	const uri = "bitbucket://pipelines/repo-a/1"
 	newer := &pipelineWatch{cancel: func() {}, sessions: map[*mcp.ServerSession]bool{}}
-	tl := &tools{log: slog.New(slog.DiscardHandler), pollInterval: time.Hour, watches: map[string]*pipelineWatch{uri: newer}}
+	tl := &tools{Runtime: NewRuntime(), log: slog.New(slog.DiscardHandler), pollInterval: time.Hour, watches: map[string]*pipelineWatch{uri: newer}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	tl.poll(ctx, uri, &pipelineWatch{cancel: cancel}, "")
@@ -472,6 +472,50 @@ func TestParsePipelineURI(t *testing.T) {
 	for _, uri := range []string{"bitbucket://pipelines//42", "bitbucket://pipelines/repo-a/", "bitbucket://pipelines/repo-a/4x", "bitbucket://pipelines/repo-a", "file:///repo-a/42"} {
 		if _, _, ok := parsePipelineURI(uri); ok {
 			t.Errorf("%s must not parse", uri)
+		}
+	}
+}
+
+func TestDisconnectReleasesLastPollingSlot(t *testing.T) {
+	f := newFake()
+	twoSteps(f)
+	s := newTestServer(t, f)
+	a := connectClient(t, s, clientOptions(nil), "2025-11-25")
+	b := connectClient(t, s, clientOptions(nil), "2025-11-25")
+	for _, client := range []*mcp.ClientSession{a, b} {
+		if err := subscribe(t, client, pipelineURI("repo-a", 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		f.tools.mu.Lock()
+		defer f.tools.mu.Unlock()
+		return len(f.tools.watching) == 1 && f.tools.watchCalls == 1
+	})
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		f.tools.mu.Lock()
+		defer f.tools.mu.Unlock()
+		return len(f.tools.watching) == 0 && len(f.tools.watches) == 0 && f.tools.watchCalls == 0
+	})
+}
+
+func TestPollingLimitAcrossGatewayUsers(t *testing.T) {
+	rt := NewRuntime()
+	for i := range maxPolling + 1 {
+		f := newFake()
+		twoSteps(f)
+		s := newTestServer(t, f)
+		f.tools.Runtime = rt
+		cs := connectClient(t, s, clientOptions(nil), "2025-11-25")
+		err := subscribe(t, cs, pipelineURI("repo-a", 1))
+		if (err == nil) != (i < maxPolling) {
+			t.Fatalf("subscription %d: %v", i, err)
 		}
 	}
 }

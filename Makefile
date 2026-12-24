@@ -5,16 +5,20 @@ BINDIR ?= $(HOME)/.local/bin
 
 build:
 	go build -trimpath -o bin/$(BINARY) ./cmd/server
+	go build -trimpath -tags=httpserver -o bin/$(BINARY)-http ./cmd/server
 
 install: build
 	mkdir -p "$(BINDIR)"
 	install -m 0755 bin/$(BINARY) "$(BINDIR)/$(BINARY)"
+	install -m 0755 bin/$(BINARY)-http "$(BINDIR)/$(BINARY)-http"
 
 lint:
 	golangci-lint run ./...
+	golangci-lint run --build-tags=httpserver ./...
 
 test:
 	go test -race ./...
+	go test -race -tags=httpserver ./...
 
 smoke:
 	go test -count=1 ./cmd/server -run '^TestInstalledBinary$$'
@@ -35,7 +39,7 @@ snyk:
 osv: build
 	status=0; \
 	osv-scanner scan source --recursive --no-call-analysis=go . || status=$$?; \
-	osv-scanner scan source --experimental-plugins go/binary bin/$(BINARY) || status=$$?; \
+	osv-scanner scan source --experimental-plugins go/binary bin/$(BINARY) bin/$(BINARY)-http || status=$$?; \
 	exit $$status
 
 clean:

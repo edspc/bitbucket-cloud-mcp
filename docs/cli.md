@@ -7,16 +7,23 @@ or credentials.
 | Invocation | Action |
 | --- | --- |
 | `bitbucket-cloud-mcp` | Serve MCP over stdio |
+| `bitbucket-cloud-mcp-http` | Serve [Streamable HTTP](http.md) at `http://127.0.0.1:8080/mcp` with shared credentials |
+| `bitbucket-cloud-mcp-http --http-addr 127.0.0.1:9090` | Change the listen address |
+| `bitbucket-cloud-mcp-http --per-user-oauth` | Use each caller's Bitbucket OAuth token, including [Bifrost](http.md#bifrost-per-user-oauth) |
 | `bitbucket-cloud-mcp --read-only` | Serve with [read-only tools](configuration.md#read-only-mode) |
 | `bitbucket-cloud-mcp --webhook-url-redaction path+query` | Serve with [webhook URL paths hidden](configuration.md#webhook-url-redaction) |
 | `bitbucket-cloud-mcp --request-interval-ms 250` | Space [Bitbucket request starts](configuration.md#request-throttling) by at least 250 ms |
 | `bitbucket-cloud-mcp configure` | Edit [macOS Keychain settings](configuration.md#macos-keychain-setup) in a terminal |
 
-MCP messages go to stdout. Logs and configuration prompts go to stderr.
+Both executables support `--read-only`, `--webhook-url-redaction`,
+`--request-interval-ms` and `configure`. Only the HTTP server accepts
+`--http-addr` and `--per-user-oauth`.
+
+In stdio mode, MCP messages go to stdout. Logs and configuration prompts go to stderr.
 
 ## Code Mode clients
 
-Connect the client to the executable over MCP stdio. A client with a Code
+Connect the client to the executable over MCP stdio or Streamable HTTP. A client with a Code
 Mode runtime can discover tools with `tools/list`, generate its callable
 methods from each tool's schemas and send calls using `tools/call`. Use the
 result's `structuredContent` for typed data and check `isError` before

@@ -13,7 +13,8 @@ before:
       -combined .scratch/release-licenses.txt
 
 builds:
-  - main: ./cmd/server
+  - id: stdio
+    main: ./cmd/server
     binary: bitbucket-cloud-mcp
     env:
       - CGO_ENABLED=0
@@ -24,8 +25,21 @@ builds:
     # Use arm64's default function alignment on amd64 as well to reduce padding.
     ldflags: [-s, -w, -funcalign=16]
 
+  - id: http
+    tags: [httpserver]
+    main: ./cmd/server
+    binary: bitbucket-cloud-mcp-http
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [arm64, amd64]
+    flags: [-trimpath, -mod=readonly]
+    # The committed version also works for builds from the source archive.
+    # Use arm64's default function alignment on amd64 as well to reduce padding.
+    ldflags: [-s, -w, -funcalign=16]
+
 archives:
-  - name_template: '{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}'
+  - name_template: '{{ .Binary }}-{{ .Os }}-{{ .Arch }}'
     formats: [binary]
 
 source:

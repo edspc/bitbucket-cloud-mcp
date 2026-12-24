@@ -55,6 +55,10 @@ jobs:
             bitbucket-cloud-mcp-darwin-amd64
             bitbucket-cloud-mcp-linux-arm64
             bitbucket-cloud-mcp-linux-amd64
+            bitbucket-cloud-mcp-http-darwin-arm64
+            bitbucket-cloud-mcp-http-darwin-amd64
+            bitbucket-cloud-mcp-http-linux-arm64
+            bitbucket-cloud-mcp-http-linux-amd64
           notices: .scratch/THIRD_PARTY_LICENSES
           combined: .scratch/release-licenses.txt
           required-notices: github.com/modelcontextprotocol/go-sdk@*/LICENSE

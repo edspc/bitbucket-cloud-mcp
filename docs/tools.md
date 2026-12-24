@@ -144,7 +144,9 @@ local page. Use the returned `secret_ref` in a later declaration, for example
 `"secrets": {"signing": {"secret_ref": "<returned reference>"}}`.
 The approval page shows the original description of the stored value. The
 server can store up to 32 secrets per session in memory and discards them
-when the session closes. A reference always requires approval for each use.
+when the session closes. On [stateless HTTP](http.md#session-and-request-limits),
+the limit applies per credential and each reference expires after 15 minutes.
+A reference always requires approval for each use.
 
 Use placeholders only in fields documented as write-only or secured. Never
 put secrets in descriptions, comments, names, or unsecured variable values.

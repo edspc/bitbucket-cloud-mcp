@@ -239,7 +239,7 @@ func applyDeploymentBatch(repos []string, apply func(int) (deploymentItemResult,
 				out.Status = "partial"
 			}
 			out.Results[i] = deploymentItemResult{Repo: repo, Status: "failed", Error: err.Error()}
-			return &mcp.CallToolResult{IsError: true}, out
+			return failedBatch(out), out
 		}
 		data, err := json.Marshal(entry)
 		if err != nil || len(data) > remaining {

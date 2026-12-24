@@ -90,7 +90,7 @@ func (t *tools) subscribe(ctx context.Context, req *mcp.SubscribeRequest) error 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if w := t.watches[uri]; w != nil {
-		w.sessions[req.Session] = true
+		t.addSubscriber(w, req.Session)
 		return nil
 	}
 	if done {
@@ -100,23 +100,46 @@ func (t *tools) subscribe(ctx context.Context, req *mcp.SubscribeRequest) error 
 		return err
 	}
 	pollCtx, cancel := context.WithTimeout(t.ctx, t.watchLifetime)
-	w := &pipelineWatch{cancel: cancel, sessions: map[*mcp.ServerSession]bool{req.Session: true}}
+	w := &pipelineWatch{cancel: cancel, sessions: map[*mcp.ServerSession]bool{}}
+	t.watchCalls++
+	t.addSubscriber(w, req.Session)
 	t.watches[uri] = w
 	go t.poll(pollCtx, uri, w, snapshot)
 	return nil
 }
 
+// SDK disconnects remove SDK subscriptions without calling UnsubscribeHandler.
+func (t *tools) addSubscriber(w *pipelineWatch, session *mcp.ServerSession) {
+	w.sessions[session] = true
+	if t.watching[session] {
+		return
+	}
+	t.watching[session] = true
+	go func() {
+		_ = session.Wait()
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		delete(t.watching, session)
+		for uri, w := range t.watches {
+			t.removeSubscriber(uri, w, session)
+		}
+	}()
+}
+
+func (t *tools) removeSubscriber(uri string, w *pipelineWatch, session *mcp.ServerSession) {
+	delete(w.sessions, session)
+	if len(w.sessions) == 0 {
+		w.cancel()
+		delete(t.watches, uri)
+		t.watchCalls--
+	}
+}
+
 func (t *tools) unsubscribe(_ context.Context, req *mcp.UnsubscribeRequest) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	w := t.watches[req.Params.URI]
-	if w == nil {
-		return nil
-	}
-	delete(w.sessions, req.Session)
-	if len(w.sessions) == 0 {
-		w.cancel()
-		delete(t.watches, req.Params.URI)
+	if w := t.watches[req.Params.URI]; w != nil {
+		t.removeSubscriber(req.Params.URI, w, req.Session)
 	}
 	return nil
 }
@@ -133,6 +156,7 @@ func (t *tools) poll(ctx context.Context, uri string, w *pipelineWatch, prev str
 		w.cancel()
 		t.mu.Lock()
 		if t.watches[uri] == w {
+			t.watchCalls--
 			delete(t.watches, uri)
 		}
 		t.mu.Unlock()
