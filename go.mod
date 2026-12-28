@@ -3,7 +3,7 @@ module github.com/edspc/bitbucket-cloud-mcp
 go 1.27.5
 
 require (
-	github.com/edspc/go-bitbucket-cloud v0.1.0
+	github.com/edspc/go-bitbucket-cloud v0.1.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 )
 

@@ -163,14 +163,16 @@ errors show the HTTP status without upstream body or headers.
 `get_file` reads a UTF-8 text file and `list_directory` lists the direct children
 of a directory. Both take `repo`, `revision` (a branch, tag or commit hash) and
 `path`, relative to the repository root with `/` separators. For a root listing,
-pass `path: ""`. Absolute paths, empty path segments, `.` and `..` segments and
-backslashes are refused. Paths are not interpreted as local filesystem paths.
+pass `path: ""`, `"/"` or `"."`. Both tools ignore leading, trailing and repeated
+slashes and `.` segments. For example, `/src//./lib/` becomes `src/lib` in the
+request and result. Parent segments (`..`), backslashes and NUL bytes are
+rejected. `get_file` requires a nonempty file path after normalization.
 
 A branch or tag is resolved to a full commit SHA before reading. Both results
 return that SHA as `commit`. Pass it as `revision` on subsequent calls, along
-with `next_offset` as `offset` for `get_file` or `next_page` as `page` for
-`list_directory`. Keep the same path and limit to continue reading the same
-version.
+with `next_offset` as `offset` for `get_file` or `next_cursor` unchanged as `cursor` for
+`list_directory`. Omit `cursor` on the first request. Keep the same path and
+limit on subsequent calls. An absent `next_cursor` marks the last page.
 
 `get_file` accepts files up to 1 MiB, including empty files, and returns at most
 40 KiB per call without splitting UTF-8 characters. `size` and offsets count

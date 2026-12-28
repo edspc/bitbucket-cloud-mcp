@@ -28,7 +28,16 @@ func browseHandler(t *testing.T, requests *[]string, content string) http.Handle
 			}
 			writeJSON(w, bitbucket.SourceEntry{Type: kind, Size: int64(len(content))})
 		case strings.HasSuffix(r.URL.Path, "/"):
-			writeCollectionPage(w, r, []bitbucket.SourceEntry{{Type: "commit_file", Path: "README.md", Size: 10}, {Type: "commit_directory", Path: "src"}})
+			q := r.URL.Query()
+			switch {
+			case !q.Has("page"):
+				next := r.URL.Scheme + "://" + r.URL.Host + r.URL.EscapedPath() + "?pagelen=1&page=67Fg"
+				writeJSON(w, map[string]any{"values": []bitbucket.SourceEntry{{Type: "commit_file", Path: "README.md", Size: 10}}, "next": next})
+			case q.Get("page") == "67Fg":
+				writeJSON(w, map[string]any{"values": []bitbucket.SourceEntry{{Type: "commit_directory", Path: "src"}}})
+			default:
+				t.Errorf("unexpected directory page %q", q.Get("page"))
+			}
 		default:
 			_, _ = fmt.Fprint(w, content)
 		}
@@ -39,11 +48,12 @@ func TestGetFileChunksPinCommitAndPreserveUTF8(t *testing.T) {
 	var requests []string
 	text := strings.Repeat("x", sourceChunkBytes-1) + "Ж🙂\nend"
 	cs := connectUUID(t, Policy{}, browseHandler(t, &requests, text))
-	args := map[string]any{"repo": "repo-a", "revision": "release/next", "path": "src/file.txt"}
+	args := map[string]any{"repo": "repo-a", "revision": "release/next", "path": "/./src//./file.txt/"}
 	first := decodeResult[getFileResult](t, mustCall(t, cs, "get_file", args))
-	if first.ContentTrust != "untrusted" || first.Commit != testPipelineCommit || first.NextOffset != sourceChunkBytes-1 || !utf8.ValidString(first.Content) {
+	if first.Path != "src/file.txt" || first.ContentTrust != "untrusted" || first.Commit != testPipelineCommit || first.NextOffset != sourceChunkBytes-1 || !utf8.ValidString(first.Content) {
 		t.Fatalf("first chunk metadata = commit %s, next %d", first.Commit, first.NextOffset)
 	}
+	args["path"] = "src/file.txt"
 	args["revision"] = first.Commit
 	args["offset"] = first.NextOffset
 	last := decodeResult[getFileResult](t, mustCall(t, cs, "get_file", args))
@@ -126,15 +136,25 @@ func TestDirectoryAndRefsPagination(t *testing.T) {
 				args["path"] = ""
 			}
 			out := mustCall(t, cs, tool, args)
-			if !strings.Contains(out, `"next_page":2`) || !strings.Contains(out, `"content_trust":"untrusted"`) {
+			if !strings.Contains(out, `"content_trust":"untrusted"`) {
 				t.Fatal(out)
 			}
-			args["page"] = 2
 			if tool == "list_directory" {
-				args["revision"] = testPipelineCommit
+				first := decodeResult[listDirectoryResult](t, out)
+				if first.NextCursor == "" || len(first.Entries) != 1 || first.Entries[0].Path != "README.md" || first.Path != "" || first.Commit != testPipelineCommit {
+					t.Fatal(out)
+				}
+				args["cursor"] = first.NextCursor
+				args["revision"] = first.Commit
+				args["path"] = "/./"
+			} else {
+				if !strings.Contains(out, `"next_page":2`) {
+					t.Fatal(out)
+				}
+				args["page"] = 2
 			}
 			out = mustCall(t, cs, tool, args)
-			if strings.Contains(out, `"next_page"`) {
+			if strings.Contains(out, `"next_page"`) || strings.Contains(out, `"next_cursor"`) {
 				t.Fatal(out)
 			}
 			if tool == "list_directory" {
@@ -178,10 +198,14 @@ func TestBrowseValidationAndPoliciesBeforeContent(t *testing.T) {
 	}{
 		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "../file"}},
 		{"get_file", map[string]any{"repo": "repo-a", "revision": "feature/../../other", "path": "file"}},
-		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "/file"}},
+		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "/./"}},
 		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "file", "offset": 1}},
 		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "file", "offset": -1}},
 		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": ""}},
+		{"list_directory", map[string]any{"repo": "repo-a", "revision": "main", "path": "", "cursor": "opaque"}},
+		{"list_directory", map[string]any{"repo": "repo-a", "revision": "main", "path": "a//./../b"}},
+		{"list_directory", map[string]any{"repo": "repo-a", "revision": "main", "path": "a\\b"}},
+		{"get_file", map[string]any{"repo": "repo-a", "revision": "main", "path": "a\x00b"}},
 		{"list_directory", map[string]any{"repo": "repo-a", "revision": "main", "path": "", "page": 2}},
 		{"list_directory", map[string]any{"repo": "repo-a", "revision": "main", "path": "", "limit": 51}},
 		{"list_tags", map[string]any{"repo": "repo-a", "page": -1}},
@@ -266,5 +290,24 @@ func TestBrowseErrorsAndToolAnnotations(t *testing.T) {
 	}
 	if found != 5 {
 		t.Fatalf("registered %d of the five tools", found)
+	}
+}
+
+func TestListDirectoryNormalizesNestedPath(t *testing.T) {
+	var calls int
+	cs := connectUUID(t, Policy{}, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/2.0/repositories/ws/repo-a/src/"+testPipelineCommit+"/src/platform" || r.URL.Query().Has("page") {
+			t.Errorf("unexpected first request %s", r.URL)
+		}
+		if r.URL.Query().Get("format") == "meta" {
+			writeJSON(w, bitbucket.SourceEntry{Type: "commit_directory"})
+			return
+		}
+		writeJSON(w, map[string]any{"values": []bitbucket.SourceEntry{}})
+	})
+	out := decodeResult[listDirectoryResult](t, mustCall(t, cs, "list_directory", map[string]any{"repo": "repo-a", "revision": testPipelineCommit, "path": "./src//./platform/"}))
+	if calls != 2 || out.Path != "src/platform" || out.NextCursor != "" || out.Entries == nil || len(out.Entries) != 0 {
+		t.Fatalf("calls=%d result=%+v", calls, out)
 	}
 }

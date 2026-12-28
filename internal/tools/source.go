@@ -21,7 +21,19 @@ type sourceInput struct {
 	requestPacingInput
 	Repo     string `json:"repo" jsonschema:"repository slug"`
 	Revision string `json:"revision" jsonschema:"branch name, tag or commit hash; use the returned full commit SHA for continuations"`
-	Path     string `json:"path" jsonschema:"repository-relative path with slash separators; empty for the root directory"`
+	Path     string `json:"path" jsonschema:"repository-relative path; redundant slashes and . segments are ignored; no .. or backslashes"`
+}
+
+// Keep parent segments for validation. Cleaning them away could select a different file.
+func normalizeSourcePath(path string) string {
+	parts := strings.Split(path, "/")
+	kept := parts[:0]
+	for _, part := range parts {
+		if part != "" && part != "." {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, "/")
 }
 
 func (in sourceInput) validate(directory bool, continuation bool) error {
@@ -33,7 +45,10 @@ func (in sourceInput) validate(directory bool, continuation bool) error {
 			return errors.New("revision must be a branch, tag or commit without empty, dot or parent segments or backslashes")
 		}
 	}
-	if in.Path != "" || !directory {
+	if in.Path == "" && !directory {
+		return errors.New("path must identify a file; use list_directory for the repository root")
+	}
+	if in.Path != "" {
 		for _, part := range strings.Split(in.Path, "/") {
 			if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\x00") {
 				return errors.New("path must be repository-relative, without empty, dot or parent segments or backslashes")
@@ -72,6 +87,7 @@ type sourceFileCache struct {
 }
 
 func (t *tools) getFile(ctx context.Context, req *mcp.CallToolRequest, in getFileInput) (*mcp.CallToolResult, getFileResult, error) {
+	in.Path = normalizeSourcePath(in.Path)
 	if err := in.validate(false, in.Offset > 0); err != nil {
 		return nil, getFileResult{}, err
 	}
@@ -122,8 +138,8 @@ func (t *tools) getFile(ctx context.Context, req *mcp.CallToolRequest, in getFil
 
 type listDirectoryInput struct {
 	sourceInput
-	Limit int `json:"limit,omitempty" jsonschema:"entries per page; 10 when omitted, at most 50"`
-	Page  int `json:"page,omitempty" jsonschema:"page from 1; pass next_page with the returned commit as revision for more"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"entries per page; 10 when omitted, at most 50"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"opaque next_cursor from the previous result; use the returned commit as revision and the same path and limit"`
 }
 
 type listDirectoryResult struct {
@@ -131,19 +147,16 @@ type listDirectoryResult struct {
 	Commit       string                  `json:"commit"`
 	Path         string                  `json:"path"`
 	Entries      []bitbucket.SourceEntry `json:"entries"`
-	NextPage     int                     `json:"next_page,omitempty"`
+	NextCursor   string                  `json:"next_cursor,omitempty"`
 	Total        *int                    `json:"total,omitempty"`
 }
 
 func (t *tools) listDirectory(ctx context.Context, _ *mcp.CallToolRequest, in listDirectoryInput) (*mcp.CallToolResult, listDirectoryResult, error) {
-	if err := in.validate(true, in.Page > 1); err != nil {
+	in.Path = normalizeSourcePath(in.Path)
+	if err := in.validate(true, in.Cursor != ""); err != nil {
 		return nil, listDirectoryResult{}, err
 	}
 	limit, err := optionalCount("limit", in.Limit, defaultListLimit, maxListLimit)
-	if err != nil {
-		return nil, listDirectoryResult{}, err
-	}
-	page, err := optionalPage(in.Page)
 	if err != nil {
 		return nil, listDirectoryResult{}, err
 	}
@@ -151,7 +164,7 @@ func (t *tools) listDirectory(ctx context.Context, _ *mcp.CallToolRequest, in li
 	if err != nil {
 		return nil, listDirectoryResult{}, err
 	}
-	entries, err := t.bb.ListDirectory(ctx, in.Repo, commit, in.Path, page, limit)
+	entries, err := t.bb.ListDirectoryPage(ctx, in.Repo, commit, in.Path, in.Cursor, limit)
 	if err != nil {
 		return nil, listDirectoryResult{}, err
 	}
@@ -159,5 +172,5 @@ func (t *tools) listDirectory(ctx context.Context, _ *mcp.CallToolRequest, in li
 	if values == nil {
 		values = []bitbucket.SourceEntry{}
 	}
-	return nil, listDirectoryResult{ContentTrust: "untrusted", Commit: commit, Path: in.Path, Entries: values, NextPage: nextPage(page, entries.More), Total: entries.Total}, nil
+	return nil, listDirectoryResult{ContentTrust: "untrusted", Commit: commit, Path: in.Path, Entries: values, NextCursor: entries.NextCursor, Total: entries.Total}, nil
 }
