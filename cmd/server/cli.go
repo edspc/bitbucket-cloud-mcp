@@ -9,7 +9,7 @@ import (
 	"github.com/edspc/bitbucket-cloud-mcp/internal/tools"
 )
 
-const version = "0.11.0"
+const version = "0.12.0"
 
 type serverOptions struct {
 	transportOptions
