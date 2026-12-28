@@ -60,3 +60,16 @@ failures, including preservation of the saved item after an oversized edit.
 The terminal regression test uses Python 3's `pty` module to verify that
 token input is hidden and terminal settings are restored after submission
 or Ctrl+C. It skips when Python 3 is unavailable.
+
+## Build retries
+
+[Retry build](../.github/workflows/retry-build.yml) watches CI, Security,
+Release check and Release. If a run fails because GitHub could not assign a
+runner, setup failed or a build step failed, it requests a rerun of one
+affected job. The limit is three attempts per run, including manual retries.
+Tests, lint, security findings, publication failures and manually cancelled
+runs do not trigger retries.
+
+The retry workflow reads Actions metadata and uses `actions: write` to
+rerun jobs. It runs from the default branch and never checks out PR code.
+The local workflow regression tests require Bash and jq on PATH.
