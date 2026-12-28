@@ -2,8 +2,9 @@
 
 ## Project
 
-`bitbucket-cloud-mcp` is a Go MCP server for Bitbucket Cloud. It speaks stdio;
-`cmd/server` starts it, `internal/bitbucket` owns API calls, and `internal/tools`
+`bitbucket-cloud-mcp` is a Go MCP server for Bitbucket Cloud. It supports stdio and Streamable HTTP.
+`cmd/server` starts it, [go-bitbucket-cloud](https://github.com/edspc/go-bitbucket-cloud)
+owns API calls, and `internal/tools`
 implements tools and resource subscriptions. Installation and user documentation
 start at [README.md](README.md).
 
@@ -23,7 +24,7 @@ Run from the repository root with the Go version required by `go.mod` or later.
 | Release snapshot | `make release-snapshot` |
 
 Tool prerequisites and CI details are in [Development](docs/development.md).
-The executable is `bin/bitbucket-cloud-mcp` after a local build.
+Local builds produce `bin/bitbucket-cloud-mcp` and `bin/bitbucket-cloud-mcp-http`.
 
 ## Rules and task workflows
 

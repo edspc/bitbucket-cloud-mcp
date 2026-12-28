@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 func connectUUID(t *testing.T, policy Policy, handler http.HandlerFunc) *mcp.ClientSession {

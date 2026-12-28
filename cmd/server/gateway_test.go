@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 func testGateway(api http.HandlerFunc) *gateway {

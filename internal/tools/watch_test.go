@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 // twoSteps adds a running pipeline of repo-a whose first step runs and second waits.

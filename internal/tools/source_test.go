@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 func browseHandler(t *testing.T, requests *[]string, content string) http.HandlerFunc {

@@ -2,7 +2,8 @@
 
 Run commands from the repository root with the Go version in [`go.mod`](../go.mod)
 or later. The server uses [modelcontextprotocol/go-sdk](https://github.com/modelcontextprotocol/go-sdk)
-for MCP.
+for MCP and [go-bitbucket-cloud](https://github.com/edspc/go-bitbucket-cloud)
+for Bitbucket API requests. Pin released versions in `go.mod`.
 
 | Task | Command |
 | --- | --- |

@@ -10,7 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 const resumableStepUUID = "{bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}"

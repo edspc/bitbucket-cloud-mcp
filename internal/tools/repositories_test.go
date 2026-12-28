@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 // addRepositories lists api and web in APP, ops in OPS and tools in no project.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

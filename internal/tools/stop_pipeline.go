@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 func (t *tools) stopPipeline(ctx context.Context, req *mcp.CallToolRequest, in pipelineRef) (*mcp.CallToolResult, statusResult, error) {

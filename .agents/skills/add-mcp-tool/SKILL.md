@@ -11,7 +11,9 @@ Read [Code and security](../../rules/code.md),
 1. Define the user-visible behavior and consult the official Bitbucket API
    contract: authentication, scopes, request fields, limits, pagination and errors.
    Check existing implementations before introducing new helpers or types.
-2. Put HTTP requests and auth in `internal/bitbucket`, reusing the shared client.
+2. Reuse [go-bitbucket-cloud](https://github.com/edspc/go-bitbucket-cloud)
+   for HTTP requests and authentication. Add missing methods there and pin
+   the published module version in `go.mod`.
    Use typed request/response fields. Bound collection sizes and never follow a
    pagination or redirect URL outside the intended API authority.
 3. Put the MCP handler in `internal/tools` and register it in `register.go` through

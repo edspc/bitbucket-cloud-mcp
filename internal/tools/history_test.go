@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edspc/bitbucket-cloud-mcp/internal/bitbucket"
+	"github.com/edspc/go-bitbucket-cloud"
 )
 
 func TestListCommitsFiltersPagesAndPinnedRevision(t *testing.T) {
