@@ -93,8 +93,11 @@ func TestInstalledBinary(t *testing.T) {
 	foundCommentWriter := false
 	foundPRWriter := false
 	for _, tool := range list.Tools {
-		if tool.Name == "create_pull_request_comment" || tool.Name == "create_pull_request" {
-			if tool.Name == "create_pull_request" {
+		if tool.Name == "create_pull_request" {
+			t.Fatal("obsolete PR creation tool is still registered")
+		}
+		if tool.Name == "create_pull_request_comment" || tool.Name == "manage_pull_request" {
+			if tool.Name == "manage_pull_request" {
 				foundPRWriter = true
 			} else {
 				foundCommentWriter = true
@@ -154,6 +157,9 @@ func TestInstalledBinary(t *testing.T) {
 			}
 			found := map[string]bool{}
 			for _, tool := range list.Tools {
+				if tool.Name == "create_pull_request" {
+					t.Fatal("obsolete PR creation tool is still registered")
+				}
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 					t.Errorf("non-read-only tool advertised: %s", tool.Name)
 				}
@@ -168,7 +174,7 @@ func TestInstalledBinary(t *testing.T) {
 					t.Errorf("missing read tool: %s", name)
 				}
 			}
-			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "start_pipeline_step", "create_pull_request", "create_pull_request_comment"} {
+			for _, name := range []string{"api_request", "manage_repository", "manage_deployments", "run_pipeline", "start_pipeline_step", "manage_pull_request", "create_pull_request_comment"} {
 				if found[name] {
 					t.Errorf("write-capable tool advertised: %s", name)
 				}

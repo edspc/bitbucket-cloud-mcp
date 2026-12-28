@@ -469,6 +469,14 @@ func (f *fakeBitbucket) handler(t *testing.T) http.Handler {
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, map[string]int{"id": 42})
 	})
+	mux.HandleFunc("PUT "+repo+"/pullrequests/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || id < 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]int{"id": id})
+	})
 	mux.HandleFunc("GET "+repo+"/pullrequests", func(w http.ResponseWriter, r *http.Request) {
 		f.prListQueries = append(f.prListQueries, r.URL.RawQuery)
 		q := r.URL.Query()

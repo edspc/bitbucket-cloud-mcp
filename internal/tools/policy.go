@@ -70,6 +70,7 @@ func (p Policy) check(name string, in any) error {
 	}
 	var args struct {
 		Repo   string   `json:"repo"`
+		Create bool     `json:"create"`
 		Repos  []string `json:"repos"`
 		Source string   `json:"source_repo"`
 		Target string   `json:"target_repo"`
@@ -78,6 +79,7 @@ func (p Policy) check(name string, in any) error {
 		Tag    string   `json:"tag"`
 		Items  []struct {
 			Repo   string `json:"repo"`
+			Create bool   `json:"create"`
 			Rename bool   `json:"rename"`
 			Delete bool   `json:"delete"`
 		} `json:"items"`
@@ -91,11 +93,14 @@ func (p Policy) check(name string, in any) error {
 			repos = append(repos, repo)
 		}
 	}
-	var deploymentChanges []string
+	var restrictedChanges []string
+	if name == "manage_pull_request" && !args.Create && args.Repo != "" {
+		restrictedChanges = append(restrictedChanges, args.Repo)
+	}
 	for _, item := range args.Items {
 		repos = append(repos, item.Repo)
-		if item.Rename || item.Delete {
-			deploymentChanges = append(deploymentChanges, item.Repo)
+		if item.Rename || item.Delete || name == "manage_pull_request" && !item.Create {
+			restrictedChanges = append(restrictedChanges, item.Repo)
 		}
 	}
 	for _, repo := range repos {
@@ -103,7 +108,7 @@ func (p Policy) check(name string, in any) error {
 			return err
 		}
 	}
-	if err = p.checkTool(name, repos, deploymentChanges); err != nil {
+	if err = p.checkTool(name, repos, restrictedChanges); err != nil {
 		return err
 	}
 	if args.Scope == scopeWorkspace && (p.Repositories != nil || p.Projects != nil) {
@@ -214,7 +219,7 @@ func (p Policy) requiresCallConfirmation(name string, in any) bool {
 
 func isWriteTool(name string) bool {
 	switch name {
-	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "start_pipeline_step", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployments", "manage_repository", "create_pull_request", "create_pull_request_comment":
+	case "api_request", "store_secret", "link_repos_by_key", "link_repos_by_token", "set_variable", "delete_variable", "run_pipeline", "start_pipeline_step", "stop_pipeline", "add_schedule", "delete_schedule", "manage_deployments", "manage_repository", "manage_pull_request", "create_pull_request_comment":
 		return true
 	}
 	return false

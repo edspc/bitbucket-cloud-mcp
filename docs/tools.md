@@ -733,22 +733,23 @@ year (`0 0 2 * * ? *` runs at 02:00 UTC every day).
 
 ## Pull requests
 
-### Creating a pull request
+### Creating and editing pull requests
 
-`create_pull_request` opens a PR between branches of the same repository.
-Pass `repo`, `title` and `source_branch`. Omit `destination_branch` to use
-the repository's main branch. Approval shows the resolved branch and repository
-UUID. A change to either during review requires fresh approval. Optional `description` accepts
-Markdown. Keep secrets out of the title and description.
+`manage_pull_request` accepts a single operation or an ordered `items` array
+of 1 to 100 operations. Each operation requires `repo` and exactly one of
+`create: true` or a positive `id`. An edit never creates a PR.
 
-`reviewers` accepts up to 100 distinct Bitbucket user UUIDs, with or without
-braces. Use `get_uuid` with `user` to look up an Atlassian account ID.
-Both `draft` and `close_source_branch` default to false. The latter requests
-deletion of the source branch when the PR merges.
+To open a PR between branches of the same repository, pass `create: true`,
+`title` and `source_branch`. Omit `destination_branch` to use the main branch.
+Approval shows the resolved branch and repository UUID. A change to either
+during review requires fresh approval. Both `draft` and `close_source_branch`
+default to false on creation. The latter requests deletion of the source
+branch after merge.
 
 ```json
 {
   "repo": "my-repo",
+  "create": true,
   "source_branch": "feature/search",
   "destination_branch": "main",
   "title": "Add repository search",
@@ -759,10 +760,25 @@ deletion of the source branch when the PR merges.
 }
 ```
 
-By default, review the arguments in the browser before submission.
-Success returns `status: "created"`, `pull_request` (the numeric ID) and `url`.
-Declining returns `status: "cancelled"`. If the result is unclear, check
-`list_pull_requests` with the same branches before retrying.
+To edit an open PR, supply its `id` and at least one field. Omitted fields
+stay unchanged. For example, publish a draft and change its title with the
+following call.
+
+```json
+{"repo":"my-repo","id":42,"draft":false,"title":"Add search"}
+```
+
+`description` accepts Markdown. Send `""` to clear it. Keep secrets out of
+titles and descriptions. `reviewers` replaces the list with up to 100
+distinct Bitbucket user UUIDs, with or without braces. Use `get_uuid` with
+`user` to look them up. Send `[]` to remove reviewers.
+
+Single operations return `status` (created or updated), `pull_request`
+(the numeric ID) and `url`. Browser confirmation covers all operations by
+default. Declining returns `cancelled`. A batch returns ordered `results`,
+stops at the first failure and marks remaining items as skipped. Earlier
+writes remain in effect. Check `list_pull_requests` or `get_pull_request`
+before retrying an ambiguous write.
 
 ### Reading comments
 

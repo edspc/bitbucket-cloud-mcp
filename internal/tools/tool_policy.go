@@ -11,9 +11,9 @@ import (
 )
 
 type toolRule struct {
-	name, repo            string
-	deny                  bool
-	legacyDeploymentAllow bool
+	name, repo  string
+	deny        bool
+	legacyAllow bool
 }
 
 func parseToolRule(entry string) (toolRule, error) {
@@ -23,11 +23,13 @@ func parseToolRule(entry string) (toolRule, error) {
 		return toolRule{}, errors.New("expected tool, !tool, tool@repo or !tool@repo; only a complete * wildcard is supported")
 	}
 	canonical := canonicalToolName(name)
-	return toolRule{name: canonical, repo: repo, deny: deny, legacyDeploymentAllow: !deny && canonical != name}, nil
+	return toolRule{name: canonical, repo: repo, deny: deny, legacyAllow: !deny && canonical != name}, nil
 }
 
 func canonicalToolName(name string) string {
 	switch name {
+	case "create_pull_request":
+		return "manage_pull_request"
 	case "create_deployment", "manage_deployment":
 		return "manage_deployments"
 	default:
@@ -79,7 +81,7 @@ func (p Policy) checkRenameToolRules(from, to string) error {
 	return nil
 }
 
-func (p Policy) checkTool(name string, repos, deploymentChanges []string) error {
+func (p Policy) checkTool(name string, repos, restrictedChanges []string) error {
 	rules := make([]toolRule, 0, len(p.Tools))
 	allowlist := false
 	scoped := false
@@ -109,7 +111,7 @@ func (p Policy) checkTool(name string, repos, deploymentChanges []string) error 
 			if rule.deny {
 				return errors.New("tool is denied by the server policy")
 			}
-			if rule.legacyDeploymentAllow && slices.Contains(deploymentChanges, repo) {
+			if rule.legacyAllow && slices.Contains(restrictedChanges, repo) {
 				continue
 			}
 			allowed = true

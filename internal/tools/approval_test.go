@@ -35,7 +35,8 @@ func changeCases() []struct {
 		{"run_pipeline", map[string]any{"repo": "repo-a", "branch": "main", "custom": "deploy", "secret_variables": []string{"TOKEN"}}},
 		{"add_schedule", map[string]any{"repo": "repo-a", "branch": "main", "pipeline": "default", "cron": "0 0 2 * * ? *"}},
 		{"delete_schedule", map[string]any{"repo": "repo-a", "schedule": "{schedule}"}},
-		{"create_pull_request", createPRArgs()},
+		{"manage_pull_request", createPRArgs()},
+		{"manage_pull_request", map[string]any{"repo": "repo-a", "id": 7, "draft": false}},
 		{"create_pull_request_comment", commentArgs(0)},
 		{"create_pull_request_comment", commentArgs(11)},
 	}
